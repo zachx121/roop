@@ -1,8 +1,10 @@
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +18,8 @@ os.makedirs(HEADS_DIR, exist_ok=True)
 os.makedirs(OUTPUTS_DIR, exist_ok=True)
 
 DEFAULT_FACE_SIM_DIST = 0.95  # default 0.85, 单人视频时调大让替换更稳定，避免某些帧没替换到
+
+TQDM_RE = re.compile(r"(\d+)/(\d+)\s+\[([^,\]]+)(?:,\s*([^,\]]+))?")
 
 
 def detect_default_provider() -> str:
@@ -54,6 +58,7 @@ def build_roop_cmd(
     processors = ["face_swapper", "face_enhancer"] if use_enhancer else ["face_swapper"]
     cmd = [
         sys.executable,
+        "-u",
         "run.py",
         "--execution-provider", EXECUTION_PROVIDER,
         "-s", head_image_fp,
@@ -72,12 +77,108 @@ def build_roop_cmd(
     return cmd
 
 
-def run_roop(cmd):
+def run_roop(cmd, use_enhancer: bool = False, progress_cb=None):
+    """Stream roop stdout/stderr in real time and emit stage + frame progress."""
     print("executing cmd:", " ".join(cmd), flush=True)
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    log_text = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
-    print(log_text, flush=True)
-    return result.returncode, log_text.strip()
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=env,
+    )
+
+    stage = "init"
+    if use_enhancer:
+        swap_range = (0.05, 0.35)
+        enh_range = (0.35, 0.92)
+        total_steps = 5
+    else:
+        swap_range = (0.10, 0.90)
+        enh_range = (0.90, 0.90)
+        total_steps = 4
+
+    last_emit = 0.0
+
+    def emit(frac: float, desc: str, force: bool = False):
+        nonlocal last_emit
+        if not progress_cb:
+            return
+        now = time.monotonic()
+        if force or (now - last_emit >= 0.3):
+            progress_cb(min(max(frac, 0.0), 1.0), desc)
+            last_emit = now
+
+    emit(0.02, f"步骤 1/{total_steps}: 校验人脸并准备处理...", force=True)
+
+    log_lines = []
+    buf = ""
+    fd = proc.stdout.fileno()
+
+    while True:
+        chunk = os.read(fd, 1024)
+        if not chunk:
+            break
+        text = chunk.decode("utf-8", errors="replace")
+        buf += text
+        parts = re.split(r"[\r\n]", buf)
+        buf = parts.pop()
+
+        for raw_line in parts:
+            line = raw_line.strip()
+            if not line:
+                continue
+
+            # Keep non-tqdm lines in logs
+            if not line.startswith("Processing:"):
+                log_lines.append(line)
+                print(line, flush=True)
+
+            if "Extracting frames" in line:
+                stage = "extract"
+                emit(0.05, f"步骤 1/{total_steps}: 正在抽帧 (ffmpeg)...", force=True)
+            elif "[ROOP.FACE-SWAPPER] Progressing" in line:
+                stage = "swap"
+                emit(swap_range[0], f"步骤 2/{total_steps}: 正在逐帧换脸...", force=True)
+            elif "[ROOP.FACE-ENHANCER] Progressing" in line:
+                stage = "enhance"
+                emit(enh_range[0], f"步骤 3/{total_steps}: 正在逐帧面部增强 (GFPGAN)...", force=True)
+            elif "Creating video" in line:
+                stage = "encode"
+                step_idx = 4 if use_enhancer else 3
+                emit(0.92 if use_enhancer else 0.90, f"步骤 {step_idx}/{total_steps}: 正在合成视频 (ffmpeg)...", force=True)
+            elif "Restoring audio" in line or "Skipping audio" in line:
+                stage = "audio"
+                emit(0.97, f"步骤 {total_steps}/{total_steps}: 正在合并音轨...", force=True)
+            elif "Cleaning temporary resources" in line:
+                stage = "clean"
+                emit(0.99, f"步骤 {total_steps}/{total_steps}: 正在清理临时文件...", force=True)
+            elif line.startswith("Processing:") and stage in ("swap", "enhance"):
+                m = TQDM_RE.search(line)
+                if m:
+                    cur, tot = int(m.group(1)), max(int(m.group(2)), 1)
+                    ratio = cur / tot
+                    timing = m.group(3).strip()
+                    rate = (m.group(4) or "").strip()
+                    rate_str = f" · {rate}" if rate else ""
+                    if stage == "swap":
+                        frac = swap_range[0] + (swap_range[1] - swap_range[0]) * ratio
+                        desc = f"步骤 2/{total_steps}: 换脸中 {cur}/{tot} 帧 ({ratio * 100:.1f}%) [{timing}{rate_str}]"
+                    else:
+                        frac = enh_range[0] + (enh_range[1] - enh_range[0]) * ratio
+                        desc = f"步骤 3/{total_steps}: 面部增强中 {cur}/{tot} 帧 ({ratio * 100:.1f}%) [{timing}{rate_str}]"
+                    emit(frac, desc)
+
+    if buf.strip():
+        log_lines.append(buf.strip())
+        print(buf.strip(), flush=True)
+
+    returncode = proc.wait()
+    if returncode == 0:
+        emit(1.0, "处理完成！", force=True)
+    return returncode, "\n".join(log_lines)
 
 
 def save_head_to_library(head_image_fp, character_name):
@@ -103,7 +204,15 @@ def refresh_heads():
     return gr.update(choices=list_head_images())
 
 
-def process_image(head_image_fp, target_image_fp, use_enhancer, use_many_faces, face_sim_dist, threads):
+def process_image(
+    head_image_fp,
+    target_image_fp,
+    use_enhancer,
+    use_many_faces,
+    face_sim_dist,
+    threads,
+    progress=gr.Progress(),
+):
     if not head_image_fp:
         raise gr.Error("请先上传或选择一个 AI 人物头像")
     if not target_image_fp:
@@ -124,7 +233,11 @@ def process_image(head_image_fp, target_image_fp, use_enhancer, use_many_faces, 
         use_many_faces=use_many_faces,
         keep_fps=False,
     )
-    code, log_text = run_roop(cmd)
+    code, log_text = run_roop(
+        cmd,
+        use_enhancer=use_enhancer,
+        progress_cb=lambda frac, desc: progress(frac, desc=desc),
+    )
     if code != 0 or not os.path.isfile(output_fp):
         raise gr.Error(f"图片处理失败 (exit={code})，请查看日志")
     return output_fp, f"完成: {os.path.basename(output_fp)}\n\n{log_text[-1500:]}"
@@ -139,6 +252,7 @@ def process_video(
     keep_fps,
     face_sim_dist,
     threads,
+    progress=gr.Progress(),
 ):
     if not head_image_fp:
         raise gr.Error("请先上传或选择一个 AI 人物头像")
@@ -161,7 +275,11 @@ def process_video(
         use_many_faces=use_many_faces,
         keep_fps=keep_fps,
     )
-    code, log_text = run_roop(cmd)
+    code, log_text = run_roop(
+        cmd,
+        use_enhancer=use_enhancer,
+        progress_cb=lambda frac, desc: progress(frac, desc=desc),
+    )
     if code != 0 or not os.path.isfile(output_fp):
         raise gr.Error(f"视频处理失败 (exit={code})，请查看日志")
     return output_fp, f"完成: {os.path.basename(output_fp)}\n\n{log_text[-2000:]}"
@@ -195,7 +313,6 @@ def process_batch_videos(
 
     for idx, vpath in enumerate(video_paths, start=1):
         vname = os.path.basename(vpath)
-        progress((idx - 1) / total, desc=f"正在处理 ({idx}/{total}): {vname}")
         target_stem = Path(vpath).stem
         output_fp = os.path.join(batch_dir, f"{head_stem}_{target_stem}_swap.mp4")
 
@@ -210,7 +327,13 @@ def process_batch_videos(
             use_many_faces=use_many_faces,
             keep_fps=keep_fps,
         )
-        code, log_text = run_roop(cmd)
+
+        def make_cb(i=idx, name=vname):
+            base = (i - 1) / total
+            span = 1.0 / total
+            return lambda frac, desc: progress(base + span * frac, desc=f"[视频 {i}/{total}: {name}] {desc}")
+
+        code, log_text = run_roop(cmd, use_enhancer=use_enhancer, progress_cb=make_cb())
         if code == 0 and os.path.isfile(output_fp):
             succeeded_files.append(output_fp)
             logs.append(f"[OK {idx}/{total}] {vname} -> {os.path.basename(output_fp)}")
