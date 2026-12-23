@@ -102,35 +102,43 @@ body, .gradio-container {
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
 }
 .section-label {
-    font-size: 0.92rem !important;
+    font-size: 0.9rem !important;
     font-weight: 650 !important;
     color: #1e293b !important;
-    margin: 0 0 10px 0 !important;
+    margin: 0 0 8px 0 !important;
 }
 
 /* Align rows with inputs + buttons cleanly at the bottom */
 .align-end {
     align-items: flex-end !important;
+    gap: 10px !important;
 }
 .align-center {
     align-items: center !important;
+    gap: 16px !important;
 }
 
-/* Strip clunky classic Gradio blue pill labels inside blocks */
-.panel-card .block {
+/* Strip clunky classic Gradio blue/grey label fills cleanly without breaking accordions */
+.panel-card .block:not(.accordion) {
     border: none !important;
     box-shadow: none !important;
     background: transparent !important;
-    padding: 0 !important;
 }
-.panel-card label > span,
-.panel-card .block > label {
+.panel-card .accordion {
+    border: 1px solid #e2e8f0 !important;
+    border-radius: 10px !important;
+    background: #f8fafc !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+}
+.panel-card span[data-testid="block-info"],
+.panel-card .block > label > span {
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
-    padding-left: 0 !important;
+    padding: 0 0 4px 0 !important;
     font-weight: 600 !important;
-    font-size: 0.84rem !important;
+    font-size: 0.82rem !important;
     color: #475569 !important;
 }
 .panel-card input[type="text"],
@@ -875,11 +883,12 @@ def build_demo():
             with gr.Row(equal_height=False):
                 # 左侧：人物头像预览与上传
                 with gr.Column(scale=1, min_width=240):
+                    gr.Markdown("#### AI 人物头像", elem_classes=["section-label"])
                     head_image_fp = gr.Image(
                         value=default_head_val,
-                        label="当前 AI 人物头像",
+                        show_label=False,
                         type="filepath",
-                        height=220,
+                        height=210,
                     )
 
                 # 右侧：人物库切换 + 保存 + 常用参数 + 折叠高级参数
@@ -888,7 +897,7 @@ def build_demo():
                         dropdown = gr.Dropdown(
                             choices=init_heads,
                             value=default_head_val,
-                            label="人物库快速切换 (heads/)",
+                            label="人物库 (heads/)",
                             interactive=True,
                             scale=4,
                         )
@@ -896,8 +905,8 @@ def build_demo():
 
                     with gr.Row(elem_classes=["align-end"]):
                         character_name = gr.Textbox(
-                            label="保存新人物到库",
-                            placeholder="输入人物名（如 hero_v1）",
+                            label="保存为新人物",
+                            placeholder="如 hero_v1",
                             scale=3,
                         )
                         btn_save_head = gr.Button("💾 保存", variant="secondary", scale=1, min_width=88)
@@ -905,19 +914,19 @@ def build_demo():
                             choices=list_subfolders(OUTPUTS_DIR),
                             value=".",
                             allow_custom_value=True,
-                            label="输出归档文件夹（可手输新建）",
+                            label="输出目录（可手输新建）",
                             scale=3,
                         )
 
                     with gr.Row(elem_classes=["align-center"]):
-                        enhancer_checkbox = gr.Checkbox(value=False, label="GFPGAN 面部增强（特写推荐）")
-                        use_many_faces = gr.Checkbox(value=True, label="大动作 / 多人模式 (many-faces)")
-                        keep_fps_checkbox = gr.Checkbox(value=True, label="保持原帧率 (keep-fps)")
+                        enhancer_checkbox = gr.Checkbox(value=False, label="GFPGAN 面部增强", container=False)
+                        use_many_faces = gr.Checkbox(value=True, label="大动作/多人 (many-faces)", container=False)
+                        keep_fps_checkbox = gr.Checkbox(value=True, label="保持原帧率 (keep-fps)", container=False)
 
                     with gr.Accordion("⚙️ 高级参数", open=False):
                         with gr.Row(elem_classes=["align-center"]):
-                            skip_nonswap_checkbox = gr.Checkbox(value=False, label="剔除未替换帧 (skip_nonswap_frame)")
-                            auto_archive_checkbox = gr.Checkbox(value=True, label="上传素材自动归档到 inputs/")
+                            skip_nonswap_checkbox = gr.Checkbox(value=False, label="剔除未替换帧 (skip_nonswap_frame)", container=False)
+                            auto_archive_checkbox = gr.Checkbox(value=True, label="上传素材自动归档到 inputs/", container=False)
                         with gr.Row():
                             face_sim_dist = gr.Number(value=DEFAULT_FACE_SIM_DIST, label="FACE_SIM_DIST（单人推荐 0.95）")
                             threads_slider = gr.Slider(
@@ -1199,12 +1208,20 @@ if __name__ == "__main__":
         user, pwd = args.auth.split(":", 1)
         auth = (user, pwd)
 
-    theme = gr.themes.Soft(
+    theme = gr.themes.Default(
         primary_hue="indigo",
         secondary_hue="slate",
         neutral_hue="slate",
         radius_size="lg",
         spacing_size="md",
+    ).set(
+        block_title_background_fill="transparent",
+        block_title_border_width="0px",
+        block_label_background_fill="transparent",
+        block_label_border_width="0px",
+        checkbox_label_background_fill="transparent",
+        checkbox_label_border_width="0px",
+        checkbox_label_shadow="none",
     )
 
     demo = build_demo()
