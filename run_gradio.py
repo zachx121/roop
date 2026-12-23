@@ -284,7 +284,7 @@ def detect_default_provider() -> str:
 
 
 EXECUTION_PROVIDER = detect_default_provider()
-DEFAULT_THREADS = 8 if EXECUTION_PROVIDER == "cuda" else 4
+DEFAULT_THREADS = 4
 
 
 def detect_default_encoder() -> str:
@@ -672,6 +672,7 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
     )
 
     stage = "init"
+    streaming_mode = False
     if use_enhancer:
         swap_range = (0.05, 0.35)
         enh_range = (0.35, 0.92)
@@ -692,7 +693,7 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
             progress_cb(min(max(frac, 0.0), 1.0), desc)
             last_emit = now
 
-    emit(0.02, f"步骤 1/{total_steps}: 校验人脸并准备处理...", force=True)
+    emit(0.02, "准备中：加载模型并校验源人脸...", force=True)
 
     log_lines = []
     buf = ""
@@ -716,13 +717,17 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
                 log_lines.append(line)
                 print(line, flush=True)
 
-            if "Extracting frames" in line:
+            if "[ROOP.PIPELINE] Streaming" in line:
+                streaming_mode = True
+                stage = "stream"
+                emit(0.05, "流水线并行处理中（解码 → GPU换脸 → NVENC编码）...", force=True)
+            elif "Extracting frames" in line:
                 stage = "extract"
                 emit(0.05, f"步骤 1/{total_steps}: 正在抽帧 (ffmpeg)...", force=True)
-            elif "[ROOP.FACE-SWAPPER] Progressing" in line:
+            elif "[ROOP.FACE-SWAPPER] Progressing" in line and not streaming_mode:
                 stage = "swap"
                 emit(swap_range[0], f"步骤 2/{total_steps}: 正在逐帧换脸...", force=True)
-            elif "[ROOP.FACE-ENHANCER] Progressing" in line:
+            elif "[ROOP.FACE-ENHANCER] Progressing" in line and not streaming_mode:
                 stage = "enhance"
                 emit(enh_range[0], f"步骤 3/{total_steps}: 正在逐帧面部增强 (GFPGAN)...", force=True)
             elif "Creating video" in line:
@@ -731,11 +736,11 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
                 emit(0.92 if use_enhancer else 0.90, f"步骤 {step_idx}/{total_steps}: 正在合成视频 (ffmpeg)...", force=True)
             elif "Restoring audio" in line or "Skipping audio" in line:
                 stage = "audio"
-                emit(0.97, f"步骤 {total_steps}/{total_steps}: 正在合并音轨...", force=True)
+                emit(0.97, "最后一步：正在合并原视频音轨...", force=True)
             elif "Cleaning temporary resources" in line:
                 stage = "clean"
-                emit(0.99, f"步骤 {total_steps}/{total_steps}: 正在清理临时文件...", force=True)
-            elif line.startswith("Processing:") and stage in ("swap", "enhance"):
+                emit(0.99, "正在清理临时文件...", force=True)
+            elif line.startswith("Processing:") and stage in ("stream", "swap", "enhance"):
                 m = TQDM_RE.search(line)
                 if m:
                     cur, tot = int(m.group(1)), max(int(m.group(2)), 1)
@@ -743,7 +748,10 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
                     timing = m.group(3).strip()
                     rate = (m.group(4) or "").strip()
                     rate_str = f" · {rate}" if rate else ""
-                    if stage == "swap":
+                    if stage == "stream":
+                        frac = 0.05 + 0.91 * ratio
+                        desc = f"流水线并行中 {cur}/{tot} 帧 ({ratio * 100:.1f}%) [{timing}{rate_str}]"
+                    elif stage == "swap":
                         frac = swap_range[0] + (swap_range[1] - swap_range[0]) * ratio
                         desc = f"步骤 2/{total_steps}: 换脸中 {cur}/{tot} 帧 ({ratio * 100:.1f}%) [{timing}{rate_str}]"
                     else:
@@ -1351,7 +1359,7 @@ def build_demo():
                         maximum=24,
                         step=1,
                         value=DEFAULT_THREADS,
-                        label="执行线程数（T4 推荐 8）",
+                        label="执行线程数（Colab T4 推荐 4）",
                     )
 
             # ── 右侧主工作区 (Tabs 顶格展示，首屏零滚动) ───────────────────

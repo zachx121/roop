@@ -159,6 +159,11 @@ def start() -> None:
     # 这里是检查是否NSFW视频
     # if predict_video(roop.globals.target_path):
     #     destroy()
+    if not roop.globals.keep_frames:
+        from roop.pipeline import run_streaming_video_pipeline
+        if run_streaming_video_pipeline(update_status):
+            return
+        update_status('Streaming pipeline fallback to disk-based mode...')
     update_status('Creating temporary resources...')
     create_temp(roop.globals.target_path)
     # extract frames
