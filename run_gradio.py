@@ -13,7 +13,6 @@ from typing import Dict, List, Optional, Tuple
 import gradio as gr
 import onnxruntime
 
-BASE_DIR = os.path.abspath(".")
 HEADS_DIR = os.path.abspath("heads")
 INPUTS_DIR = os.path.abspath("inputs")
 OUTPUTS_DIR = os.path.abspath("outputs")
@@ -32,68 +31,140 @@ VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
 ARCHIVE_EXTS = {".zip"}
 ASSET_EXTS = IMAGE_EXTS | VIDEO_EXTS | ARCHIVE_EXTS
 
-DEFAULT_FACE_SIM_DIST = 0.95  # default 0.85, 单人视频时调大让替换更稳定，避免某些帧没替换到
+DEFAULT_FACE_SIM_DIST = 0.95
 TQDM_RE = re.compile(r"(\d+)/(\d+)\s+\[([^,\]]+)(?:,\s*([^,\]]+))?")
 
 CUSTOM_CSS = """
+body, .gradio-container {
+    background: #f4f6fb !important;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif !important;
+}
 .gradio-container {
-    max-width: 1380px !important;
+    max-width: 1280px !important;
     margin: 0 auto !important;
+    padding: 18px 24px 36px !important;
 }
-.studio-hero {
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #312e81 100%);
-    border-radius: 16px;
-    padding: 20px 26px;
-    color: #f8fafc !important;
-    margin-bottom: 14px;
-    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
-    border: 1px solid rgba(129, 140, 248, 0.25);
+
+/* Compact top studio header */
+.studio-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: linear-gradient(120deg, #0f172a 0%, #1e293b 60%, #312e81 100%);
+    border-radius: 14px;
+    padding: 16px 22px;
+    color: #f8fafc;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
 }
-.studio-hero h1 {
-    margin: 0 0 6px 0 !important;
-    font-size: 1.55rem !important;
-    font-weight: 700 !important;
-    letter-spacing: -0.02em;
-    color: #ffffff !important;
-}
-.studio-hero p {
+.studio-title-wrap h1 {
     margin: 0 !important;
-    color: #cbd5e1 !important;
-    font-size: 0.92rem !important;
+    font-size: 1.25rem !important;
+    font-weight: 700 !important;
+    color: #ffffff !important;
+    letter-spacing: -0.01em;
+}
+.studio-title-wrap p {
+    margin: 3px 0 0 0 !important;
+    font-size: 0.84rem !important;
+    color: #94a3b8 !important;
 }
 .studio-pills {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 12px;
 }
 .studio-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 11px;
+    gap: 5px;
+    padding: 5px 12px;
     border-radius: 999px;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 600;
-    background: rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.10);
     color: #e2e8f0;
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
 .studio-pill.gpu {
-    background: rgba(34, 197, 94, 0.18);
-    color: #86efac;
-    border-color: rgba(34, 197, 94, 0.35);
+    background: rgba(16, 185, 129, 0.20);
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.35);
 }
-.studio-card {
+
+/* Clean white cards with subtle shadow */
+.panel-card {
+    background: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
     border-radius: 14px !important;
-    border: 1px solid rgba(148, 163, 184, 0.22) !important;
-    padding: 14px !important;
+    padding: 18px !important;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
 }
+.section-label {
+    font-size: 0.92rem !important;
+    font-weight: 650 !important;
+    color: #1e293b !important;
+    margin: 0 0 10px 0 !important;
+}
+
+/* Align rows with inputs + buttons cleanly at the bottom */
+.align-end {
+    align-items: flex-end !important;
+}
+.align-center {
+    align-items: center !important;
+}
+
+/* Strip clunky classic Gradio blue pill labels inside blocks */
+.panel-card .block {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+}
+.panel-card label > span,
+.panel-card .block > label {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding-left: 0 !important;
+    font-weight: 600 !important;
+    font-size: 0.84rem !important;
+    color: #475569 !important;
+}
+.panel-card input[type="text"],
+.panel-card input[type="number"],
+.panel-card textarea,
+.panel-card select,
+.panel-card .wrap-inner {
+    border-radius: 10px !important;
+    border-color: #cbd5e1 !important;
+    background: #f8fafc !important;
+}
+
+/* Clean tab bar */
+.tabs > .tab-nav {
+    border-bottom: 1px solid #e2e8f0 !important;
+    margin-bottom: 14px !important;
+    gap: 6px !important;
+}
+.tabs > .tab-nav button {
+    font-weight: 600 !important;
+    font-size: 0.9rem !important;
+    padding: 8px 16px !important;
+    border-radius: 10px 10px 0 0 !important;
+}
+
 .asset-checkboxes .wrap {
-    max-height: 260px;
+    max-height: 220px;
     overflow-y: auto;
-    padding: 6px;
+    padding: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
 }
+
 footer {
     display: none !important;
 }
@@ -129,15 +200,17 @@ def is_within_dir(path: str, root: str) -> bool:
         return False
 
 
-def list_head_images() -> List[str]:
+def list_head_choices() -> List[Tuple[str, str]]:
     if not os.path.isdir(HEADS_DIR):
         return []
     result = []
     for root, _, files in os.walk(HEADS_DIR):
         for fname in sorted(files):
             if Path(fname).suffix.lower() in IMAGE_EXTS:
-                result.append(os.path.join(root, fname))
-    return sorted(result)
+                full_p = os.path.join(root, fname)
+                rel = os.path.relpath(full_p, HEADS_DIR).replace("\\", "/")
+                result.append((rel, full_p))
+    return sorted(result, key=lambda x: x[0])
 
 
 def list_subfolders(base_dir: str) -> List[str]:
@@ -227,21 +300,23 @@ def resolve_output_dir(folder_name: str) -> str:
     return out_dir
 
 
-def render_hero_html() -> str:
+def render_header_html() -> str:
     n_heads = len(scan_assets(HEADS_DIR))
     n_inputs = len(scan_assets(INPUTS_DIR))
     n_outputs = len(scan_assets(OUTPUTS_DIR))
     gpu_class = "gpu" if EXECUTION_PROVIDER == "cuda" else ""
-    gpu_label = "GPU · CUDA" if EXECUTION_PROVIDER == "cuda" else "CPU 模式"
+    gpu_label = "GPU · CUDA" if EXECUTION_PROVIDER == "cuda" else "CPU"
     return f"""
-    <div class="studio-hero">
-      <h1>Roop AIGC 人物资产工作台</h1>
-      <p>单人物克隆至多场景白模动作视频 · 实时逐帧进度 · 云端资产库管理</p>
+    <div class="studio-header">
+      <div class="studio-title-wrap">
+        <h1>Roop AIGC Studio</h1>
+        <p>AI 人物动作克隆 · 实时逐帧进度 · 云端资产管理</p>
+      </div>
       <div class="studio-pills">
         <span class="studio-pill {gpu_class}">⚡ {gpu_label}</span>
-        <span class="studio-pill">👤 人物库: {n_heads}</span>
-        <span class="studio-pill">🎞️ 上传素材: {n_inputs}</span>
-        <span class="studio-pill">🎬 生成产物: {n_outputs}</span>
+        <span class="studio-pill">👤 人物 {n_heads}</span>
+        <span class="studio-pill">🎞️ 素材 {n_inputs}</span>
+        <span class="studio-pill">🎬 产物 {n_outputs}</span>
       </div>
     </div>
     """
@@ -392,21 +467,24 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
 
 def save_head_to_library(head_image_fp, character_name):
     if not head_image_fp or not os.path.isfile(head_image_fp):
-        return gr.update(choices=list_head_images()), "请先上传人物头像图片", render_hero_html()
+        gr.Warning("请先上传一张人物头像图片")
+        return gr.update(choices=list_head_choices()), "", render_header_html()
     ext = Path(head_image_fp).suffix.lower() or ".png"
     safe_name = sanitize_name(character_name or Path(head_image_fp).stem, fallback="character")
     dst = os.path.join(HEADS_DIR, f"{safe_name}{ext}")
     shutil.copy2(head_image_fp, dst)
-    choices = list_head_images()
-    return gr.update(choices=choices, value=dst), f"已保存到人物库: {os.path.basename(dst)}", render_hero_html()
+    gr.Info(f"已保存到人物库：{os.path.basename(dst)}")
+    return gr.update(choices=list_head_choices(), value=dst), "", render_header_html()
 
 
 def on_dropdown_select(selected_path):
-    return gr.update(choices=list_head_images()), selected_path
+    return gr.update(choices=list_head_choices()), selected_path
 
 
 def refresh_heads():
-    return gr.update(choices=list_head_images()), gr.update(choices=list_subfolders(OUTPUTS_DIR)), render_hero_html()
+    choices = list_head_choices()
+    gr.Info(f"已刷新人物库（共 {len(choices)} 个）")
+    return gr.update(choices=choices), gr.update(choices=list_subfolders(OUTPUTS_DIR)), render_header_html()
 
 
 def process_image(
@@ -451,7 +529,8 @@ def process_image(
     )
     if code != 0 or not os.path.isfile(output_fp):
         raise gr.Error(f"图片处理失败 (exit={code})，请查看日志")
-    return output_fp, f"完成: {os.path.relpath(output_fp, OUTPUTS_DIR)}\n\n{log_text[-1500:]}", render_hero_html()
+    gr.Info("图片换脸完成！")
+    return output_fp, f"完成: {os.path.relpath(output_fp, OUTPUTS_DIR)}\n\n{log_text[-1500:]}", render_header_html()
 
 
 def process_video(
@@ -499,7 +578,8 @@ def process_video(
     )
     if code != 0 or not os.path.isfile(output_fp):
         raise gr.Error(f"视频处理失败 (exit={code})，请查看日志")
-    return output_fp, f"完成: {os.path.relpath(output_fp, OUTPUTS_DIR)}\n\n{log_text[-2000:]}", render_hero_html()
+    gr.Info("视频换脸完成！")
+    return output_fp, f"完成: {os.path.relpath(output_fp, OUTPUTS_DIR)}\n\n{log_text[-2000:]}", render_header_html()
 
 
 def process_batch_videos(
@@ -529,7 +609,7 @@ def process_batch_videos(
     video_paths = [f if isinstance(f, str) else f.name for f in target_video_files]
     total = len(video_paths)
     succeeded_files = []
-    logs = [f"开始批量处理：共 {total} 个视频，人物={os.path.basename(head_image_fp)}，输出目录={os.path.relpath(batch_dir, OUTPUTS_DIR)}"]
+    logs = [f"开始批量处理：共 {total} 个视频，人物={os.path.basename(head_image_fp)}，目录={os.path.relpath(batch_dir, OUTPUTS_DIR)}"]
 
     for idx, vpath in enumerate(video_paths, start=1):
         if auto_archive_input:
@@ -571,15 +651,60 @@ def process_batch_videos(
             for fp in succeeded_files:
                 zf.write(fp, arcname=os.path.basename(fp))
         logs.append(f"\n全部完成：成功 {len(succeeded_files)}/{total}，已打包: {os.path.basename(zip_path)}")
+        gr.Info(f"批量完成：成功 {len(succeeded_files)}/{total}")
     else:
         logs.append(f"\n处理结束：成功 0/{total}，请检查日志")
+        gr.Warning("批量处理全部失败，请查看日志")
 
-    return zip_path, succeeded_files, "\n".join(logs), render_hero_html()
+    return zip_path, succeeded_files, "\n".join(logs), render_header_html()
 
 
 # ---------------------------------------------------------------------------
 # Asset Library Handlers
 # ---------------------------------------------------------------------------
+
+def preview_asset(category: str, rel_path: Optional[str]):
+    if not rel_path:
+        return (
+            gr.update(value=None, visible=False),
+            gr.update(value=None, visible=False),
+            None,
+            "请选择左侧列表中的文件进行预览",
+        )
+    base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
+    full_path = os.path.join(base_dir, rel_path)
+    if not is_within_dir(full_path, base_dir) or not os.path.isfile(full_path):
+        return (
+            gr.update(value=None, visible=False),
+            gr.update(value=None, visible=False),
+            None,
+            f"文件不存在: {rel_path}",
+        )
+
+    ext = Path(full_path).suffix.lower()
+    size_mb = os.path.getsize(full_path) / (1024 * 1024)
+    info = f"**{os.path.basename(rel_path)}** · `{rel_path}` · {size_mb:.2f} MB"
+    if ext in VIDEO_EXTS:
+        return (
+            gr.update(value=full_path, visible=True),
+            gr.update(value=None, visible=False),
+            full_path,
+            info,
+        )
+    if ext in IMAGE_EXTS:
+        return (
+            gr.update(value=None, visible=False),
+            gr.update(value=full_path, visible=True),
+            full_path,
+            info,
+        )
+    return (
+        gr.update(value=None, visible=False),
+        gr.update(value=None, visible=False),
+        full_path,
+        info,
+    )
+
 
 def refresh_asset_view(category: str, folder_filter: str = "全部"):
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
@@ -594,75 +719,63 @@ def refresh_asset_view(category: str, folder_filter: str = "全部"):
         for it in items
     ]
     rel_choices = [it["rel_path"] for it in items]
+    first_rel = rel_choices[0] if rel_choices else None
     total_mb = sum(it["size_mb"] for it in items)
-    summary = f"共 {len(items)} 个文件，合计 {total_mb:.1f} MB（目录: {base_dir}）"
+    summary = f"共 **{len(items)}** 个文件 · 合计 **{total_mb:.1f} MB**"
 
+    vid_u, img_u, dl_val, info_md = preview_asset(category, first_rel)
     return (
         gr.update(choices=filter_choices, value=folder_filter),
         gr.update(choices=subfolders, value=subfolders[0] if subfolders else "."),
         table_rows,
         gr.update(choices=rel_choices, value=[]),
-        gr.update(choices=rel_choices, value=rel_choices[0] if rel_choices else None),
+        gr.update(choices=rel_choices, value=first_rel),
         summary,
+        vid_u,
+        img_u,
+        dl_val,
+        info_md,
         gr.update(choices=list_subfolders(OUTPUTS_DIR)),
-        render_hero_html(),
+        render_header_html(),
     )
-
-
-def preview_asset(category: str, rel_path: Optional[str]):
-    if not rel_path:
-        return None, None, None, "未选择文件"
-    base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
-    full_path = os.path.join(base_dir, rel_path)
-    if not is_within_dir(full_path, base_dir) or not os.path.isfile(full_path):
-        return None, None, None, f"文件不存在: {rel_path}"
-
-    ext = Path(full_path).suffix.lower()
-    size_mb = os.path.getsize(full_path) / (1024 * 1024)
-    info = f"{rel_path} ({size_mb:.2f} MB)"
-    if ext in VIDEO_EXTS:
-        return full_path, None, full_path, info
-    if ext in IMAGE_EXTS:
-        return None, full_path, full_path, info
-    return None, None, full_path, info
 
 
 def on_asset_table_select(category: str, table_data, evt: gr.SelectData):
     if evt is None or evt.index is None:
-        return gr.update(), None, None, None, "未选择文件"
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
     row_idx = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
     rows = table_data.values.tolist() if hasattr(table_data, "values") else (table_data or [])
     if row_idx < 0 or row_idx >= len(rows):
-        return gr.update(), None, None, None, "未选择文件"
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
     rel_path = rows[row_idx][5]
-    vid, img, dl, info = preview_asset(category, rel_path)
-    return gr.update(value=rel_path), vid, img, dl, info
+    vid_u, img_u, dl_val, info_md = preview_asset(category, rel_path)
+    return gr.update(value=rel_path), vid_u, img_u, dl_val, info_md
 
 
 def create_asset_folder(category: str, new_folder_name: str, current_filter: str):
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
     cleaned = sanitize_name(new_folder_name, fallback="")
     if not cleaned:
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", "请输入有效的文件夹名称")
+        gr.Warning("请输入有效的文件夹名称")
+        return (*refresh_asset_view(category, current_filter), "")
     target = os.path.join(base_dir, cleaned)
     if not is_within_dir(target, base_dir):
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", "非法文件夹路径")
+        gr.Warning("非法文件夹路径")
+        return (*refresh_asset_view(category, current_filter), "")
     os.makedirs(target, exist_ok=True)
-    res = refresh_asset_view(category, cleaned)
-    return (*res, "", f"已创建文件夹: {cleaned}")
+    gr.Info(f"已新建文件夹：{cleaned}")
+    return (*refresh_asset_view(category, cleaned), "")
 
 
 def move_selected_assets(category: str, selected_rels: List[str], dest_folder: str, current_filter: str):
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
     if not selected_rels:
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "请先勾选要移动的文件")
+        gr.Warning("请先勾选要移动的文件")
+        return refresh_asset_view(category, current_filter)
     dest_dir = base_dir if dest_folder in ("", ".", None) else os.path.join(base_dir, dest_folder)
     if not is_within_dir(dest_dir, base_dir):
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "目标文件夹路径非法")
+        gr.Warning("目标文件夹路径非法")
+        return refresh_asset_view(category, current_filter)
     os.makedirs(dest_dir, exist_ok=True)
 
     moved = 0
@@ -679,68 +792,71 @@ def move_selected_assets(category: str, selected_rels: List[str], dest_folder: s
         shutil.move(src, dst)
         moved += 1
 
-    res = refresh_asset_view(category, current_filter)
-    return (*res, f"已移动 {moved} 个文件到文件夹 '{dest_folder}'")
+    gr.Info(f"已移动 {moved} 个文件到 '{dest_folder}'")
+    return refresh_asset_view(category, current_filter)
 
 
 def rename_selected_asset(category: str, selected_rels: List[str], new_name: str, current_filter: str):
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
     if not selected_rels or len(selected_rels) != 1:
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", "重命名时请只勾选 1 个文件")
+        gr.Warning("重命名时请只勾选 1 个文件")
+        return (*refresh_asset_view(category, current_filter), "")
     src = os.path.join(base_dir, selected_rels[0])
     if not is_within_dir(src, base_dir) or not os.path.isfile(src):
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", "源文件不存在")
+        gr.Warning("源文件不存在")
+        return (*refresh_asset_view(category, current_filter), "")
     cleaned = sanitize_name(new_name, fallback="")
     if not cleaned:
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", "请输入新文件名")
+        gr.Warning("请输入新文件名")
+        return (*refresh_asset_view(category, current_filter), "")
     orig_ext = Path(src).suffix
     if not Path(cleaned).suffix and orig_ext:
         cleaned += orig_ext
     dst = os.path.join(os.path.dirname(src), cleaned)
-    if not is_within_dir(dst, base_dir):
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", "目标文件名非法")
-    if os.path.exists(dst):
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "", f"同名文件已存在: {cleaned}")
+    if not is_within_dir(dst, base_dir) or os.path.exists(dst):
+        gr.Warning(f"无法重命名（非法或同名文件已存在）：{cleaned}")
+        return (*refresh_asset_view(category, current_filter), "")
     os.rename(src, dst)
-    res = refresh_asset_view(category, current_filter)
-    return (*res, "", f"已重命名为: {cleaned}")
+    gr.Info(f"已重命名为：{cleaned}")
+    return (*refresh_asset_view(category, current_filter), "")
 
 
 def delete_selected_assets(category: str, selected_rels: List[str], current_filter: str):
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
     if not selected_rels:
-        res = refresh_asset_view(category, current_filter)
-        return (*res, "请先勾选要删除的文件")
+        gr.Warning("请先勾选要删除的文件")
+        return refresh_asset_view(category, current_filter)
     deleted = 0
     for rel in selected_rels:
         src = os.path.join(base_dir, rel)
         if is_within_dir(src, base_dir) and os.path.isfile(src):
             os.remove(src)
             deleted += 1
-    res = refresh_asset_view(category, current_filter)
-    return (*res, f"已删除 {deleted} 个文件")
+    gr.Info(f"已删除 {deleted} 个文件")
+    return refresh_asset_view(category, current_filter)
 
 
 def send_asset_to_workspace(category: str, rel_path: Optional[str]):
     if not rel_path:
-        return gr.update(), gr.update(), gr.update(), "请先选择要载入的文件"
+        gr.Warning("请先选择要载入的文件")
+        return gr.update(), gr.update(), gr.update()
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
     full_path = os.path.join(base_dir, rel_path)
     if not is_within_dir(full_path, base_dir) or not os.path.isfile(full_path):
-        return gr.update(), gr.update(), gr.update(), "文件不存在"
+        gr.Warning("文件不存在")
+        return gr.update(), gr.update(), gr.update()
     ext = Path(full_path).suffix.lower()
     if category == "AI 人物库 (heads)" and ext in IMAGE_EXTS:
-        return full_path, gr.update(), gr.update(), f"已载入为当前 AI 人物头像: {os.path.basename(full_path)}"
+        gr.Info(f"已切换当前 AI 人物头像：{os.path.basename(full_path)}")
+        return full_path, gr.update(), gr.update()
     if ext in VIDEO_EXTS:
-        return gr.update(), gr.update(), full_path, f"已载入到「单图 / 单视频换脸」目标视频: {os.path.basename(full_path)}"
+        gr.Info(f"已载入到「视频换脸」目标视频：{os.path.basename(full_path)}")
+        return gr.update(), gr.update(), full_path
     if ext in IMAGE_EXTS:
-        return gr.update(), full_path, gr.update(), f"已载入到「单图 / 单视频换脸」目标图片: {os.path.basename(full_path)}"
-    return gr.update(), gr.update(), gr.update(), "该文件类型不支持直接载入换脸"
+        gr.Info(f"已载入到「图片换脸」目标图片：{os.path.basename(full_path)}")
+        return gr.update(), full_path, gr.update()
+    gr.Warning("该文件类型不支持直接载入")
+    return gr.update(), gr.update(), gr.update()
 
 
 # ---------------------------------------------------------------------------
@@ -748,110 +864,123 @@ def send_asset_to_workspace(category: str, rel_path: Optional[str]):
 # ---------------------------------------------------------------------------
 
 def build_demo():
-    with gr.Blocks(title="Roop AIGC 人物资产工作台") as demo:
-        hero_html = gr.HTML(render_hero_html())
+    init_heads = list_head_choices()
+    default_head_val = init_heads[0][1] if init_heads else None
 
-        # 顶部公共工作区：AI 人物选择 + 常用开关 + 折叠高级参数
-        with gr.Group(elem_classes=["studio-card"]):
-            with gr.Row():
-                with gr.Column(scale=1, min_width=260):
+    with gr.Blocks(title="Roop AIGC Studio") as demo:
+        hero_html = gr.HTML(render_header_html())
+
+        # 顶部公共工作栏：干净白卡，左人物头像 + 右参数配置，杜绝错位灰块
+        with gr.Column(elem_classes=["panel-card"]):
+            with gr.Row(equal_height=False):
+                # 左侧：人物头像预览与上传
+                with gr.Column(scale=1, min_width=240):
                     head_image_fp = gr.Image(
-                        label="当前 AI 人物头像（可直接上传或从人物库选取）",
+                        value=default_head_val,
+                        label="当前 AI 人物头像",
                         type="filepath",
-                        height=230,
+                        height=220,
                     )
-                with gr.Column(scale=2):
-                    with gr.Row():
+
+                # 右侧：人物库切换 + 保存 + 常用参数 + 折叠高级参数
+                with gr.Column(scale=3, min_width=420):
+                    with gr.Row(elem_classes=["align-end"]):
                         dropdown = gr.Dropdown(
-                            choices=list_head_images(),
-                            label="从人物库 (heads/) 快速切换",
+                            choices=init_heads,
+                            value=default_head_val,
+                            label="人物库快速切换 (heads/)",
                             interactive=True,
+                            scale=4,
+                        )
+                        btn_refresh_head = gr.Button("🔄 刷新", variant="secondary", scale=1, min_width=88)
+
+                    with gr.Row(elem_classes=["align-end"]):
+                        character_name = gr.Textbox(
+                            label="保存新人物到库",
+                            placeholder="输入人物名（如 hero_v1）",
                             scale=3,
                         )
-                        btn_refresh_head = gr.Button("🔄 刷新", scale=1)
-                    with gr.Row():
-                        character_name = gr.Textbox(
-                            label="保存当前头像到人物库",
-                            placeholder="输入人物名称，例如: hero_v1",
-                            scale=2,
-                        )
-                        btn_save_head = gr.Button("💾 保存人物", variant="secondary", scale=1)
-                        head_status = gr.Textbox(label="状态", interactive=False, lines=1, scale=2)
-
-                    with gr.Row():
-                        enhancer_checkbox = gr.Checkbox(
-                            value=False,
-                            label="✨ GFPGAN 面部增强（怼脸特写推荐）",
-                        )
-                        use_many_faces = gr.Checkbox(
-                            value=True,
-                            label="👥 开启 many-faces（动作大/多人推荐）",
-                        )
+                        btn_save_head = gr.Button("💾 保存", variant="secondary", scale=1, min_width=88)
                         output_folder_dropdown = gr.Dropdown(
                             choices=list_subfolders(OUTPUTS_DIR),
                             value=".",
                             allow_custom_value=True,
-                            label="📁 输出归档文件夹（可手输新名称）",
+                            label="输出归档文件夹（可手输新建）",
+                            scale=3,
                         )
 
-                    with gr.Accordion("⚙️ 高级参数设置", open=False):
+                    with gr.Row(elem_classes=["align-center"]):
+                        enhancer_checkbox = gr.Checkbox(value=False, label="GFPGAN 面部增强（特写推荐）")
+                        use_many_faces = gr.Checkbox(value=True, label="大动作 / 多人模式 (many-faces)")
+                        keep_fps_checkbox = gr.Checkbox(value=True, label="保持原帧率 (keep-fps)")
+
+                    with gr.Accordion("⚙️ 高级参数", open=False):
+                        with gr.Row(elem_classes=["align-center"]):
+                            skip_nonswap_checkbox = gr.Checkbox(value=False, label="剔除未替换帧 (skip_nonswap_frame)")
+                            auto_archive_checkbox = gr.Checkbox(value=True, label="上传素材自动归档到 inputs/")
                         with gr.Row():
-                            keep_fps_checkbox = gr.Checkbox(value=True, label="保持原视频帧率 (keep-fps)")
-                            skip_nonswap_checkbox = gr.Checkbox(value=False, label="剔除未替换成功的帧 (skip_nonswap_frame)")
-                            auto_archive_checkbox = gr.Checkbox(value=True, label="自动归档上传素材到 inputs/ 资产库")
-                        with gr.Row():
-                            face_sim_dist = gr.Number(
-                                value=DEFAULT_FACE_SIM_DIST,
-                                label="FACE_SIM_DIST（单人建议 0.95）",
-                            )
+                            face_sim_dist = gr.Number(value=DEFAULT_FACE_SIM_DIST, label="FACE_SIM_DIST（单人推荐 0.95）")
                             threads_slider = gr.Slider(
                                 minimum=1,
                                 maximum=24,
                                 step=1,
                                 value=DEFAULT_THREADS,
-                                label="执行线程数（T4 建议 8，A100 可开 16）",
+                                label="执行线程数（T4 推荐 8，A100 推荐 16）",
                             )
 
+        # 主功能区：4 个结构对称、职责单一的 Tab
         with gr.Tabs():
-            # Tab 1: Single Image / Video
-            with gr.Tab("🎬 单图 / 单视频换脸"):
-                with gr.Row():
-                    with gr.Column(scale=1, elem_classes=["studio-card"]):
-                        gr.Markdown("### 1. 上传目标素材")
-                        target_video = gr.Video(label="目标动作视频", height=290)
+            # Tab 1: 视频换脸（左右完全对称）
+            with gr.Tab("🎬 视频换脸"):
+                with gr.Row(equal_height=True):
+                    with gr.Column(scale=1, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 上传白模 / 目标动作视频", elem_classes=["section-label"])
+                        target_video = gr.Video(label="目标视频", height=320)
                         btn_video = gr.Button("🚀 开始视频换脸", variant="primary", size="lg")
-                        with gr.Accordion("🖼️ 单张图片换脸（点击展开）", open=False):
-                            target_image_fp = gr.Image(label="目标图片", type="filepath", height=240)
-                            btn_image = gr.Button("🖼️ 开始图片换脸", variant="secondary")
 
-                    with gr.Column(scale=1, elem_classes=["studio-card"]):
-                        gr.Markdown("### 2. 生成结果")
-                        output_video = gr.Video(label="换脸结果视频", height=290)
-                        output_image = gr.Image(label="换脸结果图片", type="filepath", height=220)
+                    with gr.Column(scale=1, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 换脸结果", elem_classes=["section-label"])
+                        output_video = gr.Video(label="结果视频", height=320)
                         with gr.Accordion("📋 运行日志", open=False):
-                            single_log = gr.Textbox(label="详细输出", lines=8, interactive=False)
+                            video_log = gr.Textbox(label="输出详情", lines=8, interactive=False)
 
-            # Tab 2: Batch Videos
-            with gr.Tab("📦 批量动作视频生成"):
-                with gr.Row():
-                    with gr.Column(scale=1, elem_classes=["studio-card"]):
-                        gr.Markdown("### 批量上传白模动作视频")
+            # Tab 2: 批量视频换脸
+            with gr.Tab("📦 批量视频换脸"):
+                with gr.Row(equal_height=False):
+                    with gr.Column(scale=1, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 批量上传动作视频（同一人物）", elem_classes=["section-label"])
                         batch_videos_input = gr.File(
-                            label="一次多选多个动作视频（mp4 / mov / mkv 等）",
+                            label="可一次多选多个 mp4 / mov / mkv 视频",
                             file_count="multiple",
                             file_types=["video"],
                         )
-                        btn_batch = gr.Button("🚀 开始批量换脸（带实时进度）", variant="primary", size="lg")
-                    with gr.Column(scale=1, elem_classes=["studio-card"]):
-                        gr.Markdown("### 批量产出下载")
-                        batch_zip_output = gr.File(label="📦 一键打包下载全部结果 (.zip)")
-                        batch_files_output = gr.Files(label="🎬 单个结果视频列表")
-                batch_log = gr.Textbox(label="批量处理日志", lines=8, interactive=False)
+                        btn_batch = gr.Button("🚀 开始批量处理（实时进度）", variant="primary", size="lg")
 
-            # Tab 3: Asset Library
-            with gr.Tab("🗂️ 资产库管理"):
-                with gr.Group(elem_classes=["studio-card"]):
-                    with gr.Row():
+                    with gr.Column(scale=1, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 批量产出下载", elem_classes=["section-label"])
+                        batch_zip_output = gr.File(label="一键下载全部结果 (.zip)")
+                        batch_files_output = gr.Files(label="单个结果视频列表")
+                with gr.Accordion("📋 批量处理日志", open=False):
+                    batch_log = gr.Textbox(label="日志详情", lines=8, interactive=False)
+
+            # Tab 3: 单图换脸（左右完全对称）
+            with gr.Tab("🖼️ 图片换脸"):
+                with gr.Row(equal_height=True):
+                    with gr.Column(scale=1, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 上传目标图片", elem_classes=["section-label"])
+                        target_image_fp = gr.Image(label="目标图片", type="filepath", height=320)
+                        btn_image = gr.Button("🖼️ 开始图片换脸", variant="primary", size="lg")
+
+                    with gr.Column(scale=1, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 换脸结果", elem_classes=["section-label"])
+                        output_image = gr.Image(label="结果图片", type="filepath", height=320)
+                        with gr.Accordion("📋 运行日志", open=False):
+                            image_log = gr.Textbox(label="输出详情", lines=6, interactive=False)
+
+            # Tab 4: 资产库管理
+            with gr.Tab("🗂️ 资产库"):
+                with gr.Column(elem_classes=["panel-card"]):
+                    with gr.Row(elem_classes=["align-end"]):
                         asset_category = gr.Radio(
                             choices=list(CATEGORY_DIRS.keys()),
                             value="生成产物 (outputs)",
@@ -861,35 +990,32 @@ def build_demo():
                         asset_folder_filter = gr.Dropdown(
                             choices=["全部"] + list_subfolders(OUTPUTS_DIR),
                             value="全部",
-                            label="按文件夹筛选",
+                            label="筛选文件夹",
                             scale=2,
                         )
-                        btn_asset_refresh = gr.Button("🔄 刷新列表", scale=1)
-
-                    with gr.Row():
                         new_folder_input = gr.Textbox(
-                            label="新建分类文件夹（例如: 武打CG / 吃饭 / 练功）",
-                            placeholder="输入文件夹名",
-                            scale=3,
+                            label="新建文件夹",
+                            placeholder="如: 武打CG / 练功",
+                            scale=2,
                         )
-                        btn_create_folder = gr.Button("➕ 新建文件夹", scale=1)
-                        asset_summary = gr.Textbox(label="库统计", interactive=False, lines=1, scale=3)
+                        btn_create_folder = gr.Button("➕ 新建", variant="secondary", scale=1, min_width=88)
+                        btn_asset_refresh = gr.Button("🔄 刷新", variant="secondary", scale=1, min_width=88)
+                    asset_summary = gr.Markdown("正在加载资产列表...")
 
-                with gr.Row():
-                    # Left: Table + Multi-select + Management Actions
-                    with gr.Column(scale=3, elem_classes=["studio-card"]):
+                with gr.Row(equal_height=False):
+                    with gr.Column(scale=3, elem_classes=["panel-card"]):
                         asset_table = gr.Dataframe(
                             headers=["文件名", "文件夹", "类型", "大小", "修改时间", "相对路径"],
                             datatype=["str", "str", "str", "str", "str", "str"],
                             interactive=False,
-                            label="资产列表（点击任意行右侧实时预览）",
+                            label="点击任意行在右侧预览",
                         )
                         asset_multiselect = gr.CheckboxGroup(
                             choices=[],
-                            label="勾选要批量管理的文件",
+                            label="勾选要批量操作的文件",
                             elem_classes=["asset-checkboxes"],
                         )
-                        with gr.Row():
+                        with gr.Row(elem_classes=["align-end"]):
                             move_dest_folder = gr.Dropdown(
                                 choices=list_subfolders(OUTPUTS_DIR),
                                 value=".",
@@ -898,25 +1024,22 @@ def build_demo():
                             )
                             btn_move_assets = gr.Button("📁 移动选中", variant="secondary", scale=1)
                             btn_delete_assets = gr.Button("🗑️ 删除选中", variant="stop", scale=1)
-                        with gr.Row():
+                        with gr.Row(elem_classes=["align-end"]):
                             rename_input = gr.Textbox(
                                 label="重命名（仅勾选 1 个文件时生效）",
-                                placeholder="输入新文件名（可省略扩展名）",
+                                placeholder="输入新文件名",
                                 scale=3,
                             )
-                            btn_rename_asset = gr.Button("✏️ 重命名", scale=1)
-                        asset_op_status = gr.Textbox(label="操作反馈", interactive=False, lines=1)
+                            btn_rename_asset = gr.Button("✏️ 重命名", variant="secondary", scale=1)
 
-                    # Right: Live Preview + Quick Reuse
-                    with gr.Column(scale=2, elem_classes=["studio-card"]):
-                        gr.Markdown("### 实时预览与复用")
-                        preview_selector = gr.Dropdown(choices=[], label="选择预览文件", interactive=True)
-                        preview_info = gr.Textbox(label="文件信息", interactive=False, lines=1)
-                        preview_video = gr.Video(label="视频预览", height=260)
-                        preview_image = gr.Image(label="图片预览", type="filepath", height=200)
-                        with gr.Row():
-                            preview_download = gr.File(label="下载原文件")
-                        btn_send_to_work = gr.Button("⚡ 载入到工作区（设为人物头像或目标视频）", variant="primary")
+                    with gr.Column(scale=2, elem_classes=["panel-card"]):
+                        gr.Markdown("#### 预览与复用", elem_classes=["section-label"])
+                        preview_selector = gr.Dropdown(choices=[], label="当前选中文件", interactive=True)
+                        preview_info = gr.Markdown("请选择文件预览")
+                        preview_video = gr.Video(label="视频预览", height=280, visible=False)
+                        preview_image = gr.Image(label="图片预览", type="filepath", height=280, visible=False)
+                        preview_download = gr.File(label="下载原文件")
+                        btn_send_to_work = gr.Button("⚡ 载入到工作区（设为人物或目标素材）", variant="primary")
 
         # -------------------------------------------------------------------
         # Event Bindings
@@ -925,27 +1048,13 @@ def build_demo():
         btn_save_head.click(
             save_head_to_library,
             inputs=[head_image_fp, character_name],
-            outputs=[dropdown, head_status, hero_html],
+            outputs=[dropdown, character_name, hero_html],
         )
         btn_refresh_head.click(
             refresh_heads,
             outputs=[dropdown, output_folder_dropdown, hero_html],
         )
 
-        btn_image.click(
-            process_image,
-            inputs=[
-                head_image_fp,
-                target_image_fp,
-                output_folder_dropdown,
-                auto_archive_checkbox,
-                enhancer_checkbox,
-                use_many_faces,
-                face_sim_dist,
-                threads_slider,
-            ],
-            outputs=[output_image, single_log, hero_html],
-        )
         btn_video.click(
             process_video,
             inputs=[
@@ -960,7 +1069,7 @@ def build_demo():
                 face_sim_dist,
                 threads_slider,
             ],
-            outputs=[output_video, single_log, hero_html],
+            outputs=[output_video, video_log, hero_html],
         )
         btn_batch.click(
             process_batch_videos,
@@ -978,6 +1087,20 @@ def build_demo():
             ],
             outputs=[batch_zip_output, batch_files_output, batch_log, hero_html],
         )
+        btn_image.click(
+            process_image,
+            inputs=[
+                head_image_fp,
+                target_image_fp,
+                output_folder_dropdown,
+                auto_archive_checkbox,
+                enhancer_checkbox,
+                use_many_faces,
+                face_sim_dist,
+                threads_slider,
+            ],
+            outputs=[output_image, image_log, hero_html],
+        )
 
         # Asset Library Bindings
         asset_refresh_outputs = [
@@ -987,6 +1110,10 @@ def build_demo():
             asset_multiselect,
             preview_selector,
             asset_summary,
+            preview_video,
+            preview_image,
+            preview_download,
+            preview_info,
             output_folder_dropdown,
             hero_html,
         ]
@@ -1009,22 +1136,22 @@ def build_demo():
         btn_create_folder.click(
             create_asset_folder,
             inputs=[asset_category, new_folder_input, asset_folder_filter],
-            outputs=[*asset_refresh_outputs, new_folder_input, asset_op_status],
+            outputs=[*asset_refresh_outputs, new_folder_input],
         )
         btn_move_assets.click(
             move_selected_assets,
             inputs=[asset_category, asset_multiselect, move_dest_folder, asset_folder_filter],
-            outputs=[*asset_refresh_outputs, asset_op_status],
+            outputs=asset_refresh_outputs,
         )
         btn_rename_asset.click(
             rename_selected_asset,
             inputs=[asset_category, asset_multiselect, rename_input, asset_folder_filter],
-            outputs=[*asset_refresh_outputs, rename_input, asset_op_status],
+            outputs=[*asset_refresh_outputs, rename_input],
         )
         btn_delete_assets.click(
             delete_selected_assets,
             inputs=[asset_category, asset_multiselect, asset_folder_filter],
-            outputs=[*asset_refresh_outputs, asset_op_status],
+            outputs=asset_refresh_outputs,
         )
         preview_selector.change(
             preview_asset,
@@ -1039,10 +1166,9 @@ def build_demo():
         btn_send_to_work.click(
             send_asset_to_workspace,
             inputs=[asset_category, preview_selector],
-            outputs=[head_image_fp, target_image_fp, target_video, asset_op_status],
+            outputs=[head_image_fp, target_image_fp, target_video],
         )
 
-        # Auto-load asset library on initial page load
         demo.load(
             lambda: refresh_asset_view("生成产物 (outputs)", "全部"),
             outputs=asset_refresh_outputs,
