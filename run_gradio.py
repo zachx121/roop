@@ -1136,27 +1136,118 @@ def delete_selected_assets(category: str, selected_rels: List[str], current_filt
     return refresh_asset_view(category, current_filter)
 
 
+def preview_single_input(file_obj):
+    if not file_obj:
+        return gr.update(value=None, visible=False), gr.update(value=None, visible=False), "支持拖拽或点击上传任意图片（jpg/png/webp）或视频（mp4/mov/mkv）"
+    fp = file_obj if isinstance(file_obj, str) else file_obj.name
+    if not fp or not os.path.isfile(fp):
+        return gr.update(value=None, visible=False), gr.update(value=None, visible=False), "文件无效"
+    ext = Path(fp).suffix.lower()
+    size_mb = os.path.getsize(fp) / (1024 * 1024)
+    if ext in VIDEO_EXTS:
+        return (
+            gr.update(value=fp, visible=True),
+            gr.update(value=None, visible=False),
+            f"已识别为 **视频**：`{os.path.basename(fp)}` ({size_mb:.2f} MB) → 将走视频换脸管线",
+        )
+    if ext in IMAGE_EXTS:
+        return (
+            gr.update(value=None, visible=False),
+            gr.update(value=fp, visible=True),
+            f"已识别为 **图片**：`{os.path.basename(fp)}` ({size_mb:.2f} MB) → 将走图片换脸管线",
+        )
+    return (
+        gr.update(value=None, visible=False),
+        gr.update(value=None, visible=False),
+        f"不支持的文件格式：`{ext}`，请上传常见图片或视频",
+    )
+
+
+def process_single_media(
+    head_image_fp,
+    target_file_obj,
+    output_folder,
+    auto_archive_input,
+    use_enhancer,
+    skip_nonswap_frame,
+    use_many_faces,
+    keep_fps,
+    face_sim_dist,
+    threads,
+    progress=gr.Progress(),
+):
+    if not head_image_fp:
+        raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
+    if not target_file_obj:
+        raise gr.Error("请先上传目标图片或视频")
+
+    target_fp = target_file_obj if isinstance(target_file_obj, str) else target_file_obj.name
+    if not target_fp or not os.path.isfile(target_fp):
+        raise gr.Error("上传文件无效，请重新上传")
+
+    ext = Path(target_fp).suffix.lower()
+    if ext in IMAGE_EXTS:
+        out_fp, log_txt, topbar = process_image(
+            head_image_fp=head_image_fp,
+            target_image_fp=target_fp,
+            output_folder=output_folder,
+            auto_archive_input=auto_archive_input,
+            use_enhancer=use_enhancer,
+            use_many_faces=use_many_faces,
+            face_sim_dist=face_sim_dist,
+            threads=threads,
+            progress=progress,
+        )
+        return (
+            gr.update(value=None, visible=False),
+            gr.update(value=out_fp, visible=True),
+            out_fp,
+            log_txt,
+            topbar,
+        )
+    if ext in VIDEO_EXTS:
+        out_fp, log_txt, topbar = process_video(
+            head_image_fp=head_image_fp,
+            target_video_fp=target_fp,
+            output_folder=output_folder,
+            auto_archive_input=auto_archive_input,
+            use_enhancer=use_enhancer,
+            skip_nonswap_frame=skip_nonswap_frame,
+            use_many_faces=use_many_faces,
+            keep_fps=keep_fps,
+            face_sim_dist=face_sim_dist,
+            threads=threads,
+            progress=progress,
+        )
+        return (
+            gr.update(value=out_fp, visible=True),
+            gr.update(value=None, visible=False),
+            out_fp,
+            log_txt,
+            topbar,
+        )
+    raise gr.Error(f"不支持的文件格式 ({ext})，请上传图片或视频")
+
+
 def send_asset_to_workspace(category: str, rel_path: Optional[str]):
     if not rel_path:
         gr.Warning("请先选择要载入的文件")
-        return gr.update(), gr.update(), gr.update()
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
     base_dir = CATEGORY_DIRS.get(category, OUTPUTS_DIR)
     full_path = os.path.join(base_dir, rel_path)
     if not is_within_dir(full_path, base_dir) or not os.path.isfile(full_path):
         gr.Warning("文件不存在")
-        return gr.update(), gr.update(), gr.update()
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
     ext = Path(full_path).suffix.lower()
     if category == "AI 人物库 (heads)" and ext in IMAGE_EXTS:
         gr.Info(f"已切换当前 AI 人物头像：{os.path.basename(full_path)}")
-        return full_path, gr.update(), gr.update()
-    if ext in VIDEO_EXTS:
-        gr.Info(f"已载入到「视频换脸」目标视频：{os.path.basename(full_path)}")
-        return gr.update(), gr.update(), full_path
-    if ext in IMAGE_EXTS:
-        gr.Info(f"已载入到「图片换脸」目标图片：{os.path.basename(full_path)}")
-        return gr.update(), full_path, gr.update()
+        return full_path, gr.update(), gr.update(), gr.update(), gr.update()
+    if ext in VIDEO_EXTS or ext in IMAGE_EXTS:
+        in_vid, in_img, in_hint = preview_single_input(full_path)
+        gr.Info(f"已载入到「单文件换脸」：{os.path.basename(full_path)}")
+        return gr.update(), full_path, in_vid, in_img, in_hint
     gr.Warning("该文件类型不支持直接载入")
-    return gr.update(), gr.update(), gr.update()
+    return gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
 
 
 # ---------------------------------------------------------------------------
@@ -1266,19 +1357,28 @@ def build_demo():
             # ── 右侧主工作区 (Tabs 顶格展示，首屏零滚动) ───────────────────
             with gr.Column(elem_classes=["workspace-col"]):
                 with gr.Tabs():
-                    # Tab 1: 视频换脸
-                    with gr.Tab("🎬 视频换脸"):
+                    # Tab 1: 统一单文件换脸（自动识别图片或视频并路由）
+                    with gr.Tab("🎬 单文件换脸（图 / 视频）"):
                         with gr.Row(equal_height=True):
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
-                                gr.Markdown("上传白模 / 目标动作视频", elem_classes=["card-title"])
-                                target_video = gr.Video(show_label=False, height=380)
-                                btn_video = gr.Button("🚀 开始视频换脸", variant="primary", size="lg")
+                                gr.Markdown("上传目标图片或动作视频", elem_classes=["card-title"])
+                                single_target_file = gr.File(
+                                    show_label=False,
+                                    file_count="single",
+                                    file_types=["image", "video"],
+                                )
+                                single_input_hint = gr.Markdown("支持拖拽或点击上传任意图片（jpg/png/webp）或视频（mp4/mov/mkv）")
+                                single_input_video = gr.Video(show_label=False, height=280, visible=False)
+                                single_input_image = gr.Image(show_label=False, type="filepath", height=280, visible=False)
+                                btn_single_run = gr.Button("🚀 开始换脸（自动识别图/视频）", variant="primary", size="lg")
 
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
                                 gr.Markdown("换脸结果", elem_classes=["card-title"])
-                                output_video = gr.Video(show_label=False, height=380)
+                                single_output_video = gr.Video(show_label=False, height=310, visible=False)
+                                single_output_image = gr.Image(show_label=False, type="filepath", height=310, visible=False)
+                                single_output_download = gr.File(label="下载结果文件")
                                 with gr.Accordion("📋 运行日志", open=False):
-                                    video_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
+                                    single_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
 
                     # Tab 2: 批量视频换脸
                     with gr.Tab("📦 批量视频换脸"):
@@ -1299,21 +1399,7 @@ def build_demo():
                         with gr.Accordion("📋 批量处理日志", open=False):
                             batch_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
 
-                    # Tab 3: 单图换脸
-                    with gr.Tab("🖼️ 图片换脸"):
-                        with gr.Row(equal_height=True):
-                            with gr.Column(scale=1, elem_classes=["panel-card"]):
-                                gr.Markdown("上传目标图片", elem_classes=["card-title"])
-                                target_image_fp = gr.Image(show_label=False, type="filepath", height=380)
-                                btn_image = gr.Button("🖼️ 开始图片换脸", variant="primary", size="lg")
-
-                            with gr.Column(scale=1, elem_classes=["panel-card"]):
-                                gr.Markdown("换脸结果", elem_classes=["card-title"])
-                                output_image = gr.Image(show_label=False, type="filepath", height=380)
-                                with gr.Accordion("📋 运行日志", open=False):
-                                    image_log = gr.Textbox(show_label=False, container=False, lines=6, interactive=False)
-
-                    # Tab 4: 资产库
+                    # Tab 3: 资产库
                     with gr.Tab("🗂️ 资产库"):
                         with gr.Column(elem_classes=["panel-card"]):
                             with gr.Row(elem_classes=["align-end"]):
@@ -1407,11 +1493,16 @@ def build_demo():
             outputs=[dropdown, output_folder_dropdown, topbar_html],
         )
 
-        btn_video.click(
-            process_video,
+        single_target_file.change(
+            preview_single_input,
+            inputs=[single_target_file],
+            outputs=[single_input_video, single_input_image, single_input_hint],
+        )
+        btn_single_run.click(
+            process_single_media,
             inputs=[
                 head_image_fp,
-                target_video,
+                single_target_file,
                 output_folder_dropdown,
                 auto_archive_checkbox,
                 enhancer_checkbox,
@@ -1421,7 +1512,7 @@ def build_demo():
                 face_sim_dist,
                 threads_slider,
             ],
-            outputs=[output_video, video_log, topbar_html],
+            outputs=[single_output_video, single_output_image, single_output_download, single_log, topbar_html],
         )
         btn_batch.click(
             process_batch_videos,
@@ -1438,20 +1529,6 @@ def build_demo():
                 threads_slider,
             ],
             outputs=[batch_zip_output, batch_files_output, batch_log, topbar_html],
-        )
-        btn_image.click(
-            process_image,
-            inputs=[
-                head_image_fp,
-                target_image_fp,
-                output_folder_dropdown,
-                auto_archive_checkbox,
-                enhancer_checkbox,
-                use_many_faces,
-                face_sim_dist,
-                threads_slider,
-            ],
-            outputs=[output_image, image_log, topbar_html],
         )
 
         # Asset Library Bindings
@@ -1518,7 +1595,7 @@ def build_demo():
         btn_send_to_work.click(
             send_asset_to_workspace,
             inputs=[asset_category, preview_selector],
-            outputs=[head_image_fp, target_image_fp, target_video],
+            outputs=[head_image_fp, single_target_file, single_input_video, single_input_image, single_input_hint],
         )
 
         demo.load(
