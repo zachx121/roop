@@ -1,9 +1,11 @@
 import argparse
+from collections import deque
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from datetime import datetime
@@ -12,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 import gradio as gr
 import onnxruntime
+import psutil
 
 HEADS_DIR = os.path.abspath("heads")
 INPUTS_DIR = os.path.abspath("inputs")
@@ -47,18 +50,28 @@ html, body, gradio-app, .gradio-container {
 }
 
 /* Slim single-line top bar */
-.studio-topbar {
+.topbar-shell {
+    background: linear-gradient(120deg, #0f172a 0%, #1e293b 65%, #312e81 100%) !important;
+    border-radius: 12px !important;
+    padding: 8px 16px !important;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12) !important;
+    align-items: center !important;
+    margin-bottom: 4px !important;
+    gap: 10px !important;
+}
+.topbar-shell .block {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+}
+.studio-topbar-left {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 10px;
-    background: linear-gradient(120deg, #0f172a 0%, #1e293b 65%, #312e81 100%);
-    border-radius: 12px;
-    padding: 10px 18px;
     color: #f8fafc;
-    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
-    margin-bottom: 4px;
 }
 .studio-brand {
     display: flex;
@@ -93,10 +106,57 @@ html, body, gradio-app, .gradio-container {
     color: #e2e8f0;
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
-.studio-pill.gpu {
-    background: rgba(16, 185, 129, 0.22);
-    color: #6ee7b7;
-    border-color: rgba(16, 185, 129, 0.35);
+.monitor-pill-btn {
+    background: rgba(16, 185, 129, 0.20) !important;
+    color: #a7f3d0 !important;
+    border: 1px solid rgba(16, 185, 129, 0.42) !important;
+    border-radius: 999px !important;
+    font-size: 0.78rem !important;
+    font-weight: 650 !important;
+    padding: 5px 13px !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    white-space: nowrap !important;
+    box-shadow: none !important;
+}
+.monitor-pill-btn:hover {
+    background: rgba(16, 185, 129, 0.32) !important;
+    color: #ffffff !important;
+}
+.telemetry-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px 18px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    margin-bottom: 6px;
+}
+.telemetry-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.telemetry-title {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+.telemetry-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 0.79rem;
+    color: #475569;
+}
+.telemetry-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    margin-right: 5px;
 }
 
 /* Main 2-column workbench: fixed left sidebar + fluid right workspace */
@@ -227,6 +287,201 @@ EXECUTION_PROVIDER = detect_default_provider()
 DEFAULT_THREADS = 8 if EXECUTION_PROVIDER == "cuda" else 4
 
 
+def detect_default_encoder() -> str:
+    if EXECUTION_PROVIDER != "cuda":
+        return "libx264"
+    try:
+        out = subprocess.check_output(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        if "h264_nvenc" in out:
+            return "h264_nvenc"
+    except Exception:
+        pass
+    return "libx264"
+
+
+DEFAULT_VIDEO_ENCODER = detect_default_encoder()
+
+# ---------------------------------------------------------------------------
+# Background GPU / CPU Telemetry Sampler (30-minute rolling window)
+# ---------------------------------------------------------------------------
+
+METRICS_LOCK = threading.Lock()
+METRICS_HISTORY = deque(maxlen=600)  # 600 * 3s = 30 minutes
+_SAMPLER_STARTED = False
+
+
+def sample_hardware_once() -> Dict:
+    cpu_pct = float(psutil.cpu_percent(interval=None))
+    gpu_pct = None
+    vram_used_gb = 0.0
+    vram_total_gb = 0.0
+    gpu_name = ""
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        ).strip()
+        if out:
+            parts = [p.strip() for p in out.splitlines()[0].split(",")]
+            if len(parts) >= 4:
+                gpu_name = parts[0]
+                gpu_pct = float(parts[1])
+                vram_used_gb = float(parts[2]) / 1024.0
+                vram_total_gb = float(parts[3]) / 1024.0
+    except Exception:
+        pass
+
+    return {
+        "ts": time.time(),
+        "cpu": round(cpu_pct, 1),
+        "gpu": round(gpu_pct, 1) if gpu_pct is not None else None,
+        "vram_used": round(vram_used_gb, 2),
+        "vram_total": round(vram_total_gb, 1),
+        "gpu_name": gpu_name,
+    }
+
+
+def start_metrics_sampler():
+    global _SAMPLER_STARTED
+    if _SAMPLER_STARTED:
+        return
+    _SAMPLER_STARTED = True
+    psutil.cpu_percent(interval=None)
+    with METRICS_LOCK:
+        METRICS_HISTORY.append(sample_hardware_once())
+
+    def _loop():
+        while True:
+            time.sleep(3.0)
+            try:
+                sample = sample_hardware_once()
+                with METRICS_LOCK:
+                    METRICS_HISTORY.append(sample)
+            except Exception:
+                pass
+
+    threading.Thread(target=_loop, daemon=True).start()
+
+
+def get_monitor_pill_label(is_open: bool = False) -> str:
+    with METRICS_LOCK:
+        latest = METRICS_HISTORY[-1] if METRICS_HISTORY else None
+    arrow = "▴" if is_open else "▾"
+    if not latest:
+        return f"⚡ GPU -- · CPU -- {arrow}"
+    gpu_str = f"{latest['gpu']:.0f}%" if latest["gpu"] is not None else "N/A"
+    return f"⚡ GPU {gpu_str} · CPU {latest['cpu']:.0f}% {arrow}"
+
+
+def render_telemetry_card_html() -> str:
+    with METRICS_LOCK:
+        samples = list(METRICS_HISTORY)
+
+    if not samples:
+        return '<div class="telemetry-card">正在采集硬件监控数据...</div>'
+
+    latest = samples[-1]
+    now_ts = latest["ts"]
+    window_sec = 1800.0  # 30 minutes
+    start_ts = now_ts - window_sec
+
+    w, h = 880, 145
+    pad_l, pad_r, pad_t, pad_b = 34, 14, 12, 22
+    plot_w = w - pad_l - pad_r
+    plot_h = h - pad_t - pad_b
+
+    def to_xy(ts_val: float, pct: float) -> Tuple[float, float]:
+        x_ratio = min(max((ts_val - start_ts) / window_sec, 0.0), 1.0)
+        y_ratio = min(max(pct / 100.0, 0.0), 1.0)
+        return pad_l + x_ratio * plot_w, pad_t + (1.0 - y_ratio) * plot_h
+
+    def build_path(key: str) -> Tuple[str, str]:
+        pts = [(to_xy(s["ts"], s[key])) for s in samples if s[key] is not None]
+        if not pts:
+            return "", ""
+        if len(pts) == 1:
+            x, y = pts[0]
+            pts = [(max(pad_l, x - 6), y), (x, y)]
+        line = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(pts))
+        base_y = pad_t + plot_h
+        area = f"{line} L{pts[-1][0]:.1f},{base_y:.1f} L{pts[0][0]:.1f},{base_y:.1f} Z"
+        return line, area
+
+    gpu_line, gpu_area = build_path("gpu")
+    cpu_line, cpu_area = build_path("cpu")
+
+    gpu_vals = [s["gpu"] for s in samples if s["gpu"] is not None]
+    cpu_vals = [s["cpu"] for s in samples]
+    gpu_cur = f"{latest['gpu']:.0f}%" if latest["gpu"] is not None else "N/A"
+    gpu_peak = f"{max(gpu_vals):.0f}%" if gpu_vals else "N/A"
+    cpu_cur = f"{latest['cpu']:.0f}%"
+    cpu_peak = f"{max(cpu_vals):.0f}%" if cpu_vals else "0%"
+    vram_str = (
+        f"{latest['vram_used']:.1f} / {latest['vram_total']:.0f} GB"
+        if latest["vram_total"] > 0
+        else "N/A"
+    )
+    gpu_label = latest["gpu_name"] or EXECUTION_PROVIDER.upper()
+
+    grid_svg = ""
+    for pct in (0, 25, 50, 75, 100):
+        y = pad_t + (1.0 - pct / 100.0) * plot_h
+        grid_svg += (
+            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{w - pad_r}" y2="{y:.1f}" '
+            f'stroke="#e2e8f0" stroke-dasharray="3,3" stroke-width="1"/>'
+            f'<text x="{pad_l - 6}" y="{y + 3:.1f}" text-anchor="end" font-size="10" fill="#94a3b8">{pct}%</text>'
+        )
+
+    time_labels = ""
+    for mins_ago, label in ((30, "-30m"), (20, "-20m"), (10, "-10m"), (0, "现在")):
+        x = pad_l + (1.0 - mins_ago / 30.0) * plot_w
+        anchor = "start" if mins_ago == 30 else ("end" if mins_ago == 0 else "middle")
+        time_labels += f'<text x="{x:.1f}" y="{h - 5}" text-anchor="{anchor}" font-size="10" fill="#94a3b8">{label}</text>'
+
+    gpu_svg = (
+        f'<path d="{gpu_area}" fill="rgba(16, 185, 129, 0.14)"/>'
+        f'<path d="{gpu_line}" fill="none" stroke="#10b981" stroke-width="2" stroke-linejoin="round"/>'
+        if gpu_line
+        else ""
+    )
+    cpu_svg = (
+        f'<path d="{cpu_area}" fill="rgba(99, 102, 241, 0.10)"/>'
+        f'<path d="{cpu_line}" fill="none" stroke="#6366f1" stroke-width="1.8" stroke-linejoin="round"/>'
+        if cpu_line
+        else ""
+    )
+
+    return f"""
+    <div class="telemetry-card">
+      <div class="telemetry-head">
+        <div class="telemetry-title">📊 过去 30 分钟硬件利用率（{gpu_label} · 编码器 {DEFAULT_VIDEO_ENCODER}）</div>
+        <div class="telemetry-metrics">
+          <span><i class="telemetry-dot" style="background:#10b981"></i><b>GPU</b> {gpu_cur}（峰值 {gpu_peak}）</span>
+          <span><b>VRAM</b> {vram_str}</span>
+          <span><i class="telemetry-dot" style="background:#6366f1"></i><b>CPU</b> {cpu_cur}（峰值 {cpu_peak}）</span>
+        </div>
+      </div>
+      <svg viewBox="0 0 {w} {h}" width="100%" height="145" preserveAspectRatio="none" style="display:block;">
+        {grid_svg}
+        {cpu_svg}
+        {gpu_svg}
+        {time_labels}
+      </svg>
+    </div>
+    """
+
+
 # ---------------------------------------------------------------------------
 # Path & Asset Helpers
 # ---------------------------------------------------------------------------
@@ -349,16 +604,13 @@ def render_topbar_html() -> str:
     n_heads = len(scan_assets(HEADS_DIR))
     n_inputs = len(scan_assets(INPUTS_DIR))
     n_outputs = len(scan_assets(OUTPUTS_DIR))
-    gpu_class = "gpu" if EXECUTION_PROVIDER == "cuda" else ""
-    gpu_label = "GPU · CUDA" if EXECUTION_PROVIDER == "cuda" else "CPU"
     return f"""
-    <div class="studio-topbar">
+    <div class="studio-topbar-left">
       <div class="studio-brand">
         <h1>Roop AIGC Studio</h1>
         <span>AI 人物克隆 · 实时进度 · 资产库</span>
       </div>
       <div class="studio-pills">
-        <span class="studio-pill {gpu_class}">⚡ {gpu_label}</span>
         <span class="studio-pill">👤 人物 {n_heads}</span>
         <span class="studio-pill">🎞️ 素材 {n_inputs}</span>
         <span class="studio-pill">🎬 产物 {n_outputs}</span>
@@ -393,6 +645,9 @@ def build_roop_cmd(
         "-o", output_fp,
         "--similar-face-distance", str(face_sim_dist),
         "--execution-threads", str(int(threads)),
+        "--temp-frame-format", "jpg",
+        "--temp-frame-quality", "0",
+        "--output-video-encoder", DEFAULT_VIDEO_ENCODER,
         "--frame-processor", *processors,
     ]
     if keep_fps:
@@ -908,12 +1163,46 @@ def send_asset_to_workspace(category: str, rel_path: Optional[str]):
 # UI Layout: Slim Topbar + Fixed Left Sidebar + Right Main Workspace
 # ---------------------------------------------------------------------------
 
+def toggle_monitor_card(is_open: bool):
+    new_open = not is_open
+    return (
+        new_open,
+        gr.update(value=get_monitor_pill_label(new_open)),
+        gr.update(value=render_telemetry_card_html(), visible=new_open),
+    )
+
+
+def refresh_monitor_tick(is_open: bool):
+    if is_open:
+        return (
+            gr.update(value=get_monitor_pill_label(True)),
+            gr.update(value=render_telemetry_card_html(), visible=True),
+        )
+    return (
+        gr.update(value=get_monitor_pill_label(False)),
+        gr.update(),
+    )
+
+
 def build_demo():
+    start_metrics_sampler()
     init_heads = list_head_choices()
     default_head_val = init_heads[0][1] if init_heads else None
 
     with gr.Blocks(title="Roop AIGC Studio") as demo:
-        topbar_html = gr.HTML(render_topbar_html())
+        monitor_open_state = gr.State(False)
+
+        with gr.Row(elem_classes=["topbar-shell"]):
+            topbar_html = gr.HTML(render_topbar_html(), scale=5)
+            btn_monitor_pill = gr.Button(
+                get_monitor_pill_label(False),
+                scale=0,
+                min_width=195,
+                elem_classes=["monitor-pill-btn"],
+            )
+
+        telemetry_card = gr.HTML(render_telemetry_card_html(), visible=False)
+        metrics_timer = gr.Timer(value=3.0)
 
         with gr.Row(elem_classes=["workbench-row"]):
             # ── 左侧固定配置边栏 (300px) ─────────────────────────────────
@@ -1096,6 +1385,17 @@ def build_demo():
         # -------------------------------------------------------------------
         # Event Bindings
         # -------------------------------------------------------------------
+        btn_monitor_pill.click(
+            toggle_monitor_card,
+            inputs=[monitor_open_state],
+            outputs=[monitor_open_state, btn_monitor_pill, telemetry_card],
+        )
+        metrics_timer.tick(
+            refresh_monitor_tick,
+            inputs=[monitor_open_state],
+            outputs=[btn_monitor_pill, telemetry_card],
+        )
+
         dropdown.change(on_dropdown_select, inputs=[dropdown], outputs=[dropdown, head_image_fp])
         btn_save_head.click(
             save_head_to_library,
