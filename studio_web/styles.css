@@ -1728,9 +1728,30 @@ html, body {
 }
 
 .asset-grid-wrap {
+  position: relative;
   padding: 14px;
   overflow-y: auto;
   min-height: 0;
+}
+
+.asset-grid-wrap.marquee-active {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.marquee-box {
+  position: fixed;
+  z-index: 950;
+  pointer-events: none;
+  border: 1.5px solid var(--indigo);
+  background: rgba(79, 70, 229, 0.14);
+  border-radius: 5px;
+  box-shadow: 0 2px 10px rgba(79, 70, 229, 0.16);
+}
+
+.asset-card.selected {
+  border-color: var(--indigo);
+  background: #f8faff;
 }
 
 .asset-grid {

@@ -1042,7 +1042,7 @@
       }
 
       return `
-        <div class="asset-card ${isActive ? 'active' : ''}" data-asset-rel="${escHtml(it.rel_path)}">
+        <div class="asset-card ${isActive ? 'active' : ''} ${isChecked ? 'selected' : ''}" data-asset-rel="${escHtml(it.rel_path)}">
           <div class="asset-thumb">
             <input type="checkbox" class="asset-check" data-check-rel="${escHtml(it.rel_path)}" ${isChecked ? 'checked' : ''} aria-label="选择 ${escHtml(it.name)}" />
             <span class="asset-ext">${escHtml(it.ext || 'FILE')}</span>
@@ -1889,8 +1889,13 @@
         const rel = chk.dataset.checkRel;
         if (chk.checked) state.assets.selectedRels.add(rel);
         else state.assets.selectedRels.delete(rel);
+        chk.closest('.asset-card')?.classList.toggle('selected', chk.checked);
         $('#asset-batch-bar').classList.toggle('hidden', state.assets.selectedRels.size === 0);
         $('#asset-selected-count').textContent = String(state.assets.selectedRels.size);
+        return;
+      }
+      if (suppressAssetClick) {
+        suppressAssetClick = false;
         return;
       }
       const card = e.target.closest('.asset-card');
@@ -1898,6 +1903,99 @@
         state.assets.activeRel = card.dataset.assetRel;
         $$('#asset-grid .asset-card').forEach((c) => c.classList.toggle('active', c === card));
         renderAssetInspector();
+      }
+    });
+
+    // Marquee / Rubber-band Toggle (XOR) Selection on Asset Gallery
+    let suppressAssetClick = false;
+    const gridWrap = $('#asset-grid-wrap');
+    let marquee = null;
+
+    const syncAssetSelectionDom = () => {
+      const sel = state.assets.selectedRels;
+      $$('#asset-grid .asset-card').forEach((card) => {
+        const rel = card.dataset.assetRel;
+        const on = sel.has(rel);
+        card.classList.toggle('selected', on);
+        const chk = card.querySelector('.asset-check');
+        if (chk) chk.checked = on;
+      });
+      $('#asset-batch-bar').classList.toggle('hidden', sel.size === 0);
+      $('#asset-selected-count').textContent = String(sel.size);
+      // Sync per-group "全选本组 / 取消全选" button labels
+      $$('#asset-grid [data-select-head-group]').forEach((btn) => {
+        const key = btn.dataset.selectHeadGroup;
+        const grpItems = state.assets.items.filter(
+          (it) => ((it.source_head || '').trim() || '__unassigned__') === key
+        );
+        const allSel = grpItems.length > 0 && grpItems.every((it) => sel.has(it.rel_path));
+        btn.textContent = allSel ? '取消全选' : '全选本组';
+      });
+    };
+
+    gridWrap?.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button, input, select, a, .asset-group-head')) return;
+      marquee = {
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+        boxEl: null,
+        baseSelected: new Set(state.assets.selectedRels),
+      };
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!marquee) return;
+      const dx = e.clientX - marquee.startX;
+      const dy = e.clientY - marquee.startY;
+      if (!marquee.active) {
+        if (Math.hypot(dx, dy) < 6) return;
+        marquee.active = true;
+        gridWrap.classList.add('marquee-active');
+        const box = document.createElement('div');
+        box.className = 'marquee-box';
+        document.body.appendChild(box);
+        marquee.boxEl = box;
+      }
+
+      const left = Math.min(marquee.startX, e.clientX);
+      const top = Math.min(marquee.startY, e.clientY);
+      const width = Math.abs(dx);
+      const height = Math.abs(dy);
+      const right = left + width;
+      const bottom = top + height;
+
+      marquee.boxEl.style.left = `${left}px`;
+      marquee.boxEl.style.top = `${top}px`;
+      marquee.boxEl.style.width = `${width}px`;
+      marquee.boxEl.style.height = `${height}px`;
+
+      // Toggle (XOR) mode: only flip items inside box; keep outside items untouched
+      const nextSel = new Set(marquee.baseSelected);
+      $$('#asset-grid .asset-card').forEach((card) => {
+        const rect = card.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+        const hits = !(rect.right < left || rect.left > right || rect.bottom < top || rect.top > bottom);
+        if (hits) {
+          const rel = card.dataset.assetRel;
+          if (marquee.baseSelected.has(rel)) nextSel.delete(rel);
+          else nextSel.add(rel);
+        }
+      });
+      state.assets.selectedRels = nextSel;
+      syncAssetSelectionDom();
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!marquee) return;
+      const wasActive = marquee.active;
+      if (marquee.boxEl) marquee.boxEl.remove();
+      gridWrap.classList.remove('marquee-active');
+      marquee = null;
+      if (wasActive) {
+        suppressAssetClick = true;
+        setTimeout(() => { suppressAssetClick = false; }, 0);
       }
     });
 
