@@ -725,7 +725,16 @@
           `;
         }
 
-        if (j.status === 'done' && j.download_url) {
+        if (j.status === 'done') {
+          const actionsHtml = j.download_url
+            ? `
+                <button type="button" class="btn-ghost btn-xs" data-preview-job="${escHtml(j.id)}">预览</button>
+                <a class="btn-emerald btn-xs" href="${escHtml(j.download_url)}" download>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>下载</span>
+                </a>
+              `
+            : '<span class="badge badge-neutral">文件已移动或暂不可用</span>';
           return `
             <div class="q-item done" data-job-id="${escHtml(j.id)}">
               <div class="q-left">
@@ -743,17 +752,16 @@
                 </div>
               </div>
               <div class="q-actions">
-                <button type="button" class="btn-ghost btn-xs" data-preview-job="${escHtml(j.id)}">预览</button>
-                <a class="btn-emerald btn-xs" href="${escHtml(j.download_url)}" download>
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  <span>下载</span>
-                </a>
+                ${actionsHtml}
               </div>
             </div>
           `;
         }
 
         const isFail = j.status === 'failed';
+        const isCancelled = j.status === 'cancelled';
+        const badgeCls = isFail ? 'badge-rose' : 'badge-neutral';
+        const badgeTxt = isFail ? '未完成' : (isCancelled ? '已取消' : escHtml(j.status || '已结束'));
         return `
           <div class="q-item ended" data-job-id="${escHtml(j.id)}">
             <div class="q-left">
@@ -761,7 +769,7 @@
                 <div class="q-title-row">
                   <span class="q-id">${escHtml(j.id)}</span>
                   <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
-                  <span class="badge ${isFail ? 'badge-rose' : 'badge-neutral'}">${isFail ? '未完成' : '已取消'}</span>
+                  <span class="badge ${badgeCls}">${badgeTxt}</span>
                 </div>
                 <div class="q-meta">
                   <span class="truncate" title="${escHtml(j.progress)}">${escHtml(j.progress)}</span>

@@ -1049,7 +1049,12 @@ class StudioContext:
                     elif code == 0 and os.path.isfile(job["output_fp"]):
                         job["status"] = "done"
                         job["pct"] = 100.0
-                        job["progress"] = os.path.relpath(job["output_fp"], self.outputs_dir).replace("\\", "/")
+                        rel_out = os.path.relpath(job["output_fp"], self.outputs_dir).replace("\\", "/")
+                        job["progress"] = rel_out
+                        if is_within_dir(job["output_fp"], self.outputs_dir):
+                            job["output_rel"] = rel_out
+                            job["output_url"] = build_file_url("outputs", rel_out)
+                            job["download_url"] = build_file_url("outputs", rel_out, download=True)
                         try:
                             self.asset_db.register_file(job["output_fp"], "outputs", self.outputs_dir)
                         except Exception:
@@ -1185,13 +1190,16 @@ class StudioContext:
 
             jobs_out = []
             for j in ordered:
-                out_rel = None
-                out_url = None
-                dl_url = None
-                if j["status"] == "done" and os.path.isfile(j["output_fp"]) and is_within_dir(j["output_fp"], self.outputs_dir):
+                out_rel = j.get("output_rel")
+                out_url = j.get("output_url")
+                dl_url = j.get("download_url")
+                if j["status"] == "done" and not dl_url and os.path.isfile(j["output_fp"]) and is_within_dir(j["output_fp"], self.outputs_dir):
                     out_rel = os.path.relpath(j["output_fp"], self.outputs_dir).replace("\\", "/")
                     out_url = build_file_url("outputs", out_rel)
                     dl_url = build_file_url("outputs", out_rel, download=True)
+                    j["output_rel"] = out_rel
+                    j["output_url"] = out_url
+                    j["download_url"] = dl_url
                 jobs_out.append({
                     "id": j["id"],
                     "filename": j["filename"],
