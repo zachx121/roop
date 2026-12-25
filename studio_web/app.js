@@ -807,6 +807,7 @@
     if (!wrap) return;
     if (!state.autoStop) {
       wrap.classList.add('hidden');
+      $('#telemetry-autostop-panel')?.classList.add('hidden');
       return;
     }
     const { stopAtMs, totalSec, stopAtStr } = state.autoStop;
@@ -826,6 +827,44 @@
     if (remEl) remEl.textContent = remSec > 0 ? formatDurationHMS(remSec) : '即将释放';
     const atEl = $('#autostop-tt-at');
     if (atEl) atEl.textContent = stopAtStr ? `预计 ${stopAtStr}` : '自动关机已启用';
+
+    const panel = $('#telemetry-autostop-panel');
+    if (panel) {
+      panel.classList.remove('hidden');
+      const metaEl = $('#autostop-panel-meta');
+      if (metaEl) {
+        const shortAt = stopAtStr ? stopAtStr.replace(/^\d{4}-\d{2}-\d{2}\s*/, '') : '';
+        metaEl.textContent = remSec > 0
+          ? `剩余 ${formatDurationHMS(remSec)}${shortAt ? ` · 预计 ${shortAt}` : ''}`
+          : '即将释放实例';
+      }
+    }
+  }
+
+  async function adjustAutoStop(payload) {
+    try {
+      const res = await apiJson('/api/auto-stop', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (res.auto_stop && typeof res.auto_stop.remaining_seconds === 'number') {
+        state.autoStop = {
+          stopAtMs: Date.now() + res.auto_stop.remaining_seconds * 1000,
+          totalSec: res.auto_stop.total_seconds || 10800,
+          stopAtStr: res.auto_stop.stop_at_str || '',
+        };
+        renderAutoStopRing();
+        const inp = $('#autostop-input');
+        if (inp && payload.value !== undefined) inp.value = '';
+        showToast(
+          `新关机时间：${res.auto_stop.stop_at_str || formatDurationHMS(res.auto_stop.remaining_seconds)}`,
+          'success',
+          '自动关机已更新'
+        );
+      }
+    } catch (err) {
+      showToast(err.message, 'error', '调整关机时间失败');
+    }
   }
 
   // ── Render: Telemetry Pill & 30-Min Dual-Line SVG Chart ─────────────────
@@ -1447,6 +1486,25 @@
     $('#pill-telemetry').addEventListener('click', (e) => {
       e.stopPropagation();
       setOpenPopover('telemetry');
+    });
+
+    // Auto-shutdown timer controls inside telemetry popover
+    $('#btn-autostop-minus')?.addEventListener('click', () => adjustAutoStop({ delta_hours: -0.5 }));
+    $('#btn-autostop-plus')?.addEventListener('click', () => adjustAutoStop({ delta_hours: 0.5 }));
+    const applyAutoStopInput = () => {
+      const val = ($('#autostop-input')?.value || '').trim();
+      if (!val) {
+        showToast('请输入小时数（如 1.5）或准确时刻（如 04:30）', 'warning', '请输入时间');
+        return;
+      }
+      adjustAutoStop({ value: val });
+    };
+    $('#btn-autostop-apply')?.addEventListener('click', applyAutoStopInput);
+    $('#autostop-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyAutoStopInput();
+      }
     });
 
     // Close popovers on outside click or Escape

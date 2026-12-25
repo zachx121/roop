@@ -330,6 +330,46 @@ html, body {
   color: #94a3b8;
 }
 
+/* Auto-shutdown control bar inside telemetry popover */
+.autostop-panel {
+  padding: 11px 16px 13px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.autostop-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.autostop-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.autostop-panel-meta {
+  font-size: 11.5px;
+  color: var(--text-sec);
+}
+
+.autostop-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.autostop-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+
 .pill-caret {
   font-size: 10px;
   opacity: 0.85;

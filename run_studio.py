@@ -4,7 +4,7 @@
 import argparse
 import base64
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -709,6 +709,65 @@ class StudioContext:
             }
         except Exception:
             return None
+
+    def update_auto_stop(self, payload: Dict) -> Dict:
+        meta_path = os.environ.get("ROOP_AUTO_STOP_META", "/content/auto_stop_meta.json")
+        now = time.time()
+        cur = self.get_auto_stop_info()
+        tz8 = timezone(timedelta(hours=8))
+
+        started_at = cur["started_at"] if cur else now
+        stop_at = cur["stop_at"] if cur else (now + 3 * 3600)
+        total_sec = cur["total_seconds"] if cur else 3 * 3600
+
+        if "delta_hours" in payload and payload["delta_hours"] is not None:
+            delta_h = float(payload["delta_hours"])
+            base_stop = max(stop_at, now)
+            new_stop = base_stop + delta_h * 3600.0
+            if new_stop < now + 60.0:
+                new_stop = now + 60.0
+            stop_at = new_stop
+            total_sec = max(total_sec, stop_at - started_at, 60.0)
+        elif "value" in payload and str(payload["value"]).strip():
+            raw_val = str(payload["value"]).strip()
+            m_time = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw_val)
+            if m_time:
+                hh, mm, ss = int(m_time.group(1)), int(m_time.group(2)), int(m_time.group(3) or 0)
+                if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
+                    raise ValueError("时间格式无效，请输入 00:00 ~ 23:59")
+                now_dt = datetime.fromtimestamp(now, tz=tz8)
+                target_dt = now_dt.replace(hour=hh, minute=mm, second=ss, microsecond=0)
+                if target_dt.timestamp() <= now + 30:
+                    target_dt = target_dt + timedelta(days=1)
+                stop_at = target_dt.timestamp()
+                started_at = now
+                total_sec = max(stop_at - now, 60.0)
+            else:
+                cleaned = raw_val.lower().rstrip("h小时").strip()
+                try:
+                    hours = float(cleaned)
+                except ValueError:
+                    raise ValueError("请输入小时数（如 1.5）或具体时刻（如 04:30）")
+                if hours <= 0 or hours > 24:
+                    raise ValueError("定时范围需在 0.02 ~ 24 小时之间")
+                stop_at = max(now + 60.0, now + hours * 3600.0)
+                started_at = now
+                total_sec = max(stop_at - now, 60.0)
+        else:
+            raise ValueError("缺少时间调整参数")
+
+        stop_dt = datetime.fromtimestamp(stop_at, tz=tz8)
+        stop_at_str = stop_dt.strftime("%Y-%m-%d %H:%M:%S (UTC+8)")
+        data = {
+            "started_at": started_at,
+            "stop_at": stop_at,
+            "total_seconds": round(total_sec, 1),
+            "stop_at_str": stop_at_str,
+        }
+        os.makedirs(os.path.dirname(os.path.abspath(meta_path)), exist_ok=True)
+        with open(meta_path, "w", encoding="utf-8") as fp:
+            json.dump(data, fp)
+        return self.get_auto_stop_info() or data
 
     def status_payload(self) -> Dict:
         heads = self.list_heads()
@@ -1806,6 +1865,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     rel_paths=list(body.get("rel_paths") or []),
                 )
                 self._send_json(res)
+                return
+
+            if path == "/api/auto-stop":
+                info = self.ctx.update_auto_stop(body)
+                self._send_json({"ok": True, "auto_stop": info})
                 return
 
             self._send_error_json("接口不存在", status=404)
