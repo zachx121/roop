@@ -154,7 +154,10 @@ html, body, gradio-app, .gradio-container {
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
-    pointer-events: auto !important;
+    display: none !important;
+}
+.floating-popover-wrap.popover-open {
+    display: block !important;
 }
 .floating-popover-wrap.telemetry-popover {
     width: min(680px, calc(100vw - 44px)) !important;
@@ -1503,6 +1506,15 @@ QUEUE_JS_HEAD = """
   window.__roopQueueBound = true;
   let draggedJobId = null;
 
+  function togglePopover(targetId, otherId) {
+    const target = document.getElementById(targetId);
+    const other = document.getElementById(otherId);
+    if (!target) return;
+    const willOpen = !target.classList.contains('popover-open');
+    if (other) other.classList.remove('popover-open');
+    target.classList.toggle('popover-open', willOpen);
+  }
+
   function dispatchQueueAction(payload) {
     const box = document.querySelector('#queue_action_bridge textarea, #queue_action_bridge input');
     const btn = document.querySelector('#queue_action_trigger');
@@ -1517,14 +1529,37 @@ QUEUE_JS_HEAD = """
   }
 
   document.addEventListener('click', function(e) {
+    if (e.target.closest('#btn_queue_pill')) {
+      e.preventDefault();
+      e.stopPropagation();
+      togglePopover('queue_popover_wrap', 'telemetry_popover_wrap');
+      return;
+    }
+    if (e.target.closest('#btn_monitor_pill')) {
+      e.preventDefault();
+      e.stopPropagation();
+      togglePopover('telemetry_popover_wrap', 'queue_popover_wrap');
+      return;
+    }
+
     const btn = e.target.closest('[data-q-action]');
-    if (!btn) return;
-    e.preventDefault();
-    e.stopPropagation();
-    dispatchQueueAction({
-      action: btn.getAttribute('data-q-action'),
-      job_id: btn.getAttribute('data-job-id') || ''
-    });
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      dispatchQueueAction({
+        action: btn.getAttribute('data-q-action'),
+        job_id: btn.getAttribute('data-job-id') || ''
+      });
+      return;
+    }
+
+    // Click outside popovers -> instant close
+    if (!e.target.closest('#queue_popover_wrap') && !e.target.closest('#telemetry_popover_wrap')) {
+      const q = document.getElementById('queue_popover_wrap');
+      const t = document.getElementById('telemetry_popover_wrap');
+      if (q) q.classList.remove('popover-open');
+      if (t) t.classList.remove('popover-open');
+    }
   }, true);
 
   document.addEventListener('dragstart', function(e) {
@@ -1563,7 +1598,7 @@ QUEUE_JS_HEAD = """
 """
 
 
-def handle_queue_bridge_action(payload_str: str, queue_open: bool):
+def handle_queue_bridge_action(payload_str: str):
     try:
         data = json.loads(payload_str or "{}")
     except Exception:
@@ -1591,8 +1626,8 @@ def handle_queue_bridge_action(payload_str: str, queue_open: bool):
     summary, rows, done_files = BATCH_QUEUE.snapshot()
     BATCH_QUEUE._last_done_files = list(done_files)
     return (
-        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
-        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=queue_open),
+        gr.update(value=BATCH_QUEUE.get_pill_label(False)),
+        BATCH_QUEUE.render_drawer_html(),
         summary,
         rows,
         done_files,
@@ -1611,7 +1646,6 @@ def enqueue_batch_media(
     keep_fps,
     face_sim_dist,
     threads,
-    queue_open,
 ):
     source_paths = collect_source_images(head_image_fp, extra_head_files)
     if not source_paths:
@@ -1647,8 +1681,8 @@ def enqueue_batch_media(
         rows,
         done_files,
         render_topbar_html(),
-        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
-        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=queue_open),
+        gr.update(value=BATCH_QUEUE.get_pill_label(False)),
+        BATCH_QUEUE.render_drawer_html(),
     )
 
 
@@ -1664,7 +1698,6 @@ def enqueue_single_media(
     keep_fps,
     face_sim_dist,
     threads,
-    queue_open,
 ):
     source_paths = collect_source_images(head_image_fp, extra_head_files)
     if not source_paths:
@@ -1699,8 +1732,8 @@ def enqueue_single_media(
         jid,
         f"⏳ 已加入全局队列 **{jid}**，正在等待/执行中...（可继续提交其他任务，或点击右上角「📋 执行中」管理队列）",
         render_topbar_html(),
-        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
-        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=queue_open),
+        gr.update(value=BATCH_QUEUE.get_pill_label(False)),
+        BATCH_QUEUE.render_drawer_html(),
         summary,
         rows,
     )
@@ -2282,7 +2315,7 @@ def toggle_queue_drawer(queue_open: bool, monitor_open: bool):
     )
 
 
-def refresh_monitor_tick(monitor_open: bool, queue_open: bool, tracked_single_id: Optional[str]):
+def refresh_monitor_tick(tracked_single_id: Optional[str]):
     q_summary, q_rows, done_files = BATCH_QUEUE.snapshot()
     if done_files != BATCH_QUEUE._last_done_files:
         BATCH_QUEUE._last_done_files = list(done_files)
@@ -2314,10 +2347,10 @@ def refresh_monitor_tick(monitor_open: bool, queue_open: bool, tracked_single_id
                 s_log_u = f"🚀 {tracked_single_id} 处理中 ({job['pct']:.0f}%) · {job['progress']} · 已耗时 {job['elapsed']}"
 
     return (
-        gr.update(value=get_monitor_pill_label(monitor_open)),
-        gr.update(value=render_telemetry_card_html(), visible=True) if monitor_open else gr.update(),
-        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
-        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=True) if queue_open else gr.update(),
+        gr.update(value=get_monitor_pill_label(False)),
+        render_telemetry_card_html(),
+        gr.update(value=BATCH_QUEUE.get_pill_label(False)),
+        BATCH_QUEUE.render_drawer_html(),
         q_summary,
         q_rows,
         files_upd,
@@ -2335,8 +2368,6 @@ def build_demo():
     default_head_val = init_heads[0][1] if init_heads else None
 
     with gr.Blocks(title="Roop AIGC Studio") as demo:
-        monitor_open_state = gr.State(False)
-        queue_open_state = gr.State(False)
         tracked_single_job_state = gr.State(None)
 
         with gr.Row(elem_classes=["topbar-shell"]):
@@ -2345,28 +2376,30 @@ def build_demo():
                 BATCH_QUEUE.get_pill_label(False),
                 scale=0,
                 min_width=148,
+                elem_id="btn_queue_pill",
                 elem_classes=["queue-pill-btn"],
             )
             btn_monitor_pill = gr.Button(
                 get_monitor_pill_label(False),
                 scale=0,
                 min_width=190,
+                elem_id="btn_monitor_pill",
                 elem_classes=["monitor-pill-btn"],
             )
 
         queue_drawer_html = gr.HTML(
             BATCH_QUEUE.render_drawer_html(),
-            visible=False,
+            elem_id="queue_popover_wrap",
             elem_classes=["floating-popover-wrap"],
         )
         telemetry_card = gr.HTML(
             render_telemetry_card_html(),
-            visible=False,
+            elem_id="telemetry_popover_wrap",
             elem_classes=["floating-popover-wrap", "telemetry-popover"],
         )
         queue_action_bridge = gr.Textbox(elem_id="queue_action_bridge", elem_classes=["hidden-bridge"], show_label=False)
         queue_action_trigger = gr.Button("run", elem_id="queue_action_trigger", elem_classes=["hidden-bridge"])
-        metrics_timer = gr.Timer(value=3.0)
+        metrics_timer = gr.Timer(value=4.0)
 
         with gr.Row(elem_classes=["workbench-row"]):
             # ── 左侧固定配置边栏 (300px) ─────────────────────────────────
@@ -2563,38 +2596,14 @@ def build_demo():
         # -------------------------------------------------------------------
         # Event Bindings
         # -------------------------------------------------------------------
-        btn_queue_pill.click(
-            toggle_queue_drawer,
-            inputs=[queue_open_state, monitor_open_state],
-            outputs=[
-                queue_open_state,
-                monitor_open_state,
-                btn_queue_pill,
-                queue_drawer_html,
-                btn_monitor_pill,
-                telemetry_card,
-            ],
-        )
         queue_action_trigger.click(
             handle_queue_bridge_action,
-            inputs=[queue_action_bridge, queue_open_state],
+            inputs=[queue_action_bridge],
             outputs=[btn_queue_pill, queue_drawer_html, queue_summary_md, queue_table, batch_files_output],
-        )
-        btn_monitor_pill.click(
-            toggle_monitor_card,
-            inputs=[monitor_open_state, queue_open_state],
-            outputs=[
-                monitor_open_state,
-                queue_open_state,
-                btn_monitor_pill,
-                telemetry_card,
-                btn_queue_pill,
-                queue_drawer_html,
-            ],
         )
         metrics_timer.tick(
             refresh_monitor_tick,
-            inputs=[monitor_open_state, queue_open_state, tracked_single_job_state],
+            inputs=[tracked_single_job_state],
             outputs=[
                 btn_monitor_pill,
                 telemetry_card,
@@ -2651,7 +2660,6 @@ def build_demo():
                 keep_fps_checkbox,
                 face_sim_dist,
                 threads_slider,
-                queue_open_state,
             ],
             outputs=[
                 tracked_single_job_state,
@@ -2677,7 +2685,6 @@ def build_demo():
                 keep_fps_checkbox,
                 face_sim_dist,
                 threads_slider,
-                queue_open_state,
             ],
             outputs=[
                 batch_videos_input,
@@ -2816,7 +2823,7 @@ if __name__ == "__main__":
     )
 
     demo = build_demo()
-    demo.queue()
+    demo.queue(default_concurrency_limit=8)
     demo.launch(
         server_name="0.0.0.0",
         server_port=args.port,
