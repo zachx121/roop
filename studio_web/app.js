@@ -1520,12 +1520,25 @@
     });
 
     // Auto-shutdown timer controls inside telemetry popover
-    $('#btn-autostop-minus')?.addEventListener('click', () => adjustAutoStop({ delta_hours: -0.5 }));
-    $('#btn-autostop-plus')?.addEventListener('click', () => adjustAutoStop({ delta_hours: 0.5 }));
+    const stepAutoStopInput = (deltaH) => {
+      const inp = $('#autostop-input');
+      if (!inp) return;
+      const raw = inp.value.trim().toLowerCase().replace(/[h小时]+$/g, '');
+      let baseH = parseFloat(raw);
+      if (Number.isNaN(baseH)) {
+        const remSec = state.autoStop ? Math.max(0, (state.autoStop.stopAtMs - Date.now()) / 1000) : 0;
+        baseH = remSec / 3600;
+      }
+      const nextH = Math.max(0.1, Math.min(24, Math.round((baseH + deltaH) * 10) / 10));
+      inp.value = String(nextH);
+      inp.focus();
+    };
+    $('#btn-autostop-plus')?.addEventListener('click', () => stepAutoStopInput(0.5));
+    $('#btn-autostop-minus')?.addEventListener('click', () => stepAutoStopInput(-0.5));
     const applyAutoStopInput = () => {
       const val = ($('#autostop-input')?.value || '').trim();
       if (!val) {
-        showToast('请输入小时数（如 1.5）或准确时刻（如 04:30）', 'warning', '请输入时间');
+        showToast('请先点击 +/- 或输入小时数（如 1.5）', 'warning', '请输入时间');
         return;
       }
       adjustAutoStop({ value: val });
