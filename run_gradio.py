@@ -143,12 +143,28 @@ html, body, gradio-app, .gradio-container {
     background: rgba(99, 102, 241, 0.38) !important;
     color: #ffffff !important;
 }
+.floating-popover-wrap {
+    position: fixed !important;
+    top: 64px !important;
+    right: 22px !important;
+    width: min(620px, calc(100vw - 44px)) !important;
+    z-index: 9999 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    pointer-events: auto !important;
+}
+.floating-popover-wrap.telemetry-popover {
+    width: min(680px, calc(100vw - 44px)) !important;
+}
 .queue-drawer {
     background: #ffffff;
     border: 1px solid #cbd5e1;
     border-radius: 14px;
-    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
-    margin-bottom: 8px;
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.24), 0 4px 12px rgba(15, 23, 42, 0.08);
+    margin: 0;
     overflow: hidden;
 }
 .qd-header {
@@ -170,7 +186,7 @@ html, body, gradio-app, .gradio-container {
     color: #64748b;
 }
 .qd-list {
-    max-height: 380px;
+    max-height: min(460px, calc(100vh - 200px));
     overflow-y: auto;
     padding: 8px 12px;
     display: flex;
@@ -2240,21 +2256,29 @@ def send_asset_to_workspace(category: str, rel_path: Optional[str]):
 # UI Layout: Slim Topbar + Fixed Left Sidebar + Right Main Workspace
 # ---------------------------------------------------------------------------
 
-def toggle_monitor_card(is_open: bool):
-    new_open = not is_open
+def toggle_monitor_card(monitor_open: bool, queue_open: bool):
+    new_open = not monitor_open
+    new_q_open = False if new_open else queue_open
     return (
         new_open,
+        new_q_open,
         gr.update(value=get_monitor_pill_label(new_open)),
         gr.update(value=render_telemetry_card_html(), visible=new_open),
+        gr.update(value=BATCH_QUEUE.get_pill_label(new_q_open)),
+        gr.update(visible=new_q_open),
     )
 
 
-def toggle_queue_drawer(is_open: bool):
-    new_open = not is_open
+def toggle_queue_drawer(queue_open: bool, monitor_open: bool):
+    new_open = not queue_open
+    new_m_open = False if new_open else monitor_open
     return (
         new_open,
+        new_m_open,
         gr.update(value=BATCH_QUEUE.get_pill_label(new_open)),
         gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=new_open),
+        gr.update(value=get_monitor_pill_label(new_m_open)),
+        gr.update(visible=new_m_open),
     )
 
 
@@ -2330,8 +2354,16 @@ def build_demo():
                 elem_classes=["monitor-pill-btn"],
             )
 
-        queue_drawer_html = gr.HTML(BATCH_QUEUE.render_drawer_html(), visible=False)
-        telemetry_card = gr.HTML(render_telemetry_card_html(), visible=False)
+        queue_drawer_html = gr.HTML(
+            BATCH_QUEUE.render_drawer_html(),
+            visible=False,
+            elem_classes=["floating-popover-wrap"],
+        )
+        telemetry_card = gr.HTML(
+            render_telemetry_card_html(),
+            visible=False,
+            elem_classes=["floating-popover-wrap", "telemetry-popover"],
+        )
         queue_action_bridge = gr.Textbox(elem_id="queue_action_bridge", elem_classes=["hidden-bridge"], show_label=False)
         queue_action_trigger = gr.Button("run", elem_id="queue_action_trigger", elem_classes=["hidden-bridge"])
         metrics_timer = gr.Timer(value=3.0)
@@ -2533,8 +2565,15 @@ def build_demo():
         # -------------------------------------------------------------------
         btn_queue_pill.click(
             toggle_queue_drawer,
-            inputs=[queue_open_state],
-            outputs=[queue_open_state, btn_queue_pill, queue_drawer_html],
+            inputs=[queue_open_state, monitor_open_state],
+            outputs=[
+                queue_open_state,
+                monitor_open_state,
+                btn_queue_pill,
+                queue_drawer_html,
+                btn_monitor_pill,
+                telemetry_card,
+            ],
         )
         queue_action_trigger.click(
             handle_queue_bridge_action,
@@ -2543,8 +2582,15 @@ def build_demo():
         )
         btn_monitor_pill.click(
             toggle_monitor_card,
-            inputs=[monitor_open_state],
-            outputs=[monitor_open_state, btn_monitor_pill, telemetry_card],
+            inputs=[monitor_open_state, queue_open_state],
+            outputs=[
+                monitor_open_state,
+                queue_open_state,
+                btn_monitor_pill,
+                telemetry_card,
+                btn_queue_pill,
+                queue_drawer_html,
+            ],
         )
         metrics_timer.tick(
             refresh_monitor_tick,
