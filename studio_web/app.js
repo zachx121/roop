@@ -411,6 +411,19 @@
       }
     }
 
+    // Populate "pick from heads library" dropdown excluding already selected main/extra heads
+    const picker = $('#extra-head-picker');
+    if (picker) {
+      const used = new Set();
+      if (state.selectedHead) used.add(`${state.selectedHead.category}:${state.selectedHead.rel_path}`);
+      state.extraHeads.forEach((h) => used.add(`${h.category}:${h.rel_path}`));
+      const candidates = state.heads.filter((h) => !h.is_norm && !used.has(`${h.category}:${h.rel_path}`));
+      picker.innerHTML = '<option value="">+ 从人物库 (heads/) 选择参考图...</option>' + candidates
+        .map((h) => `<option value="${escHtml(h.rel_path)}">${escHtml(h.rel_path)}</option>`)
+        .join('');
+      picker.value = '';
+    }
+
     if (!state.extraHeads.length) {
       list.innerHTML = '';
       return;
@@ -1219,13 +1232,19 @@
     $('#btn-insp-download').href = item.download_url;
 
     const btnLoad = $('#btn-insp-load');
+    const btnAddExtra = $('#btn-insp-add-extra');
     if (item.kind === 'archive') {
       btnLoad.classList.add('hidden');
+      btnAddExtra?.classList.add('hidden');
     } else {
       btnLoad.classList.remove('hidden');
       btnLoad.textContent = a.category === 'heads'
         ? '⚡ 设为当前 AI 人物头像'
         : '⚡ 载入到工作台';
+      if (btnAddExtra) {
+        const showExtra = a.category === 'heads' && item.kind === 'image' && !item.is_norm;
+        btnAddExtra.classList.toggle('hidden', !showExtra);
+      }
     }
   }
 
@@ -1678,6 +1697,20 @@
     $('#extra-heads-input').addEventListener('change', (e) => {
       handleExtraHeadsUpload(e.target.files);
       e.target.value = '';
+    });
+    $('#extra-head-picker')?.addEventListener('change', (e) => {
+      const rel = e.target.value;
+      if (!rel) return;
+      const found = state.heads.find((h) => h.rel_path === rel);
+      e.target.value = '';
+      if (!found) return;
+      const dupMain = state.selectedHead && state.selectedHead.rel_path === found.rel_path && state.selectedHead.category === found.category;
+      const dupExtra = state.extraHeads.some((x) => x.rel_path === found.rel_path && x.category === found.category);
+      if (!dupMain && !dupExtra) {
+        state.extraHeads.push(found);
+        renderExtraHeads();
+        showToast(`已从人物库添加参考图：${found.name}`, 'success', '多图平均脸已更新');
+      }
     });
     const multiAcc = $('#acc-multi-head');
     if (multiAcc) {
@@ -2271,6 +2304,25 @@
         switchTab('workspace');
         showToast(`已载入「${item.name}」到工作台`, 'success');
       }
+    });
+
+    $('#btn-insp-add-extra')?.addEventListener('click', () => {
+      const item = state.assets.items.find((x) => x.rel_path === state.assets.activeRel);
+      if (!item || state.assets.category !== 'heads' || item.kind !== 'image') return;
+      const dupMain = state.selectedHead && state.selectedHead.rel_path === item.rel_path && state.selectedHead.category === item.category;
+      const dupExtra = state.extraHeads.some((x) => x.rel_path === item.rel_path && x.category === item.category);
+      if (dupMain) {
+        showToast('该图片已是当前主头像，无需重复添加', 'info');
+        return;
+      }
+      if (!dupExtra) {
+        state.extraHeads.push(item);
+      }
+      const acc = $('#acc-multi-head');
+      if (acc) acc.open = true;
+      renderExtraHeads();
+      switchTab('workspace');
+      showToast(`已将「${item.name}」加入多图平均脸参考图`, 'success', '多图平均脸已更新');
     });
 
     $('#btn-insp-rename').addEventListener('click', () => {
