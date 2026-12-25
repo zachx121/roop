@@ -1,0 +1,1845 @@
+/* ==========================================================================
+   Roop Studio — Frontend Controller (Zero-Framework ES6)
+   ========================================================================== */
+
+(() => {
+  'use strict';
+
+  // ── Application State ───────────────────────────────────────────────────
+  const state = {
+    activeTab: 'workspace',
+    openPopover: null, // 'queue' | 'telemetry' | null
+
+    status: null,
+    telemetry: null,
+    queue: { active_count: 0, running_count: 0, pending_count: 0, done_count: 0, jobs: [] },
+
+    // Left sidebar character config
+    heads: [],
+    selectedHead: null,      // { category, rel_path, name, url, thumb_url }
+    extraHeads: [],          // [{ category, rel_path, name, url, thumb_url }]
+    outputFolders: ['.'],
+
+    // Workspace staging & stage viewer
+    staging: [],             // [{ id, category, rel_path, name, kind, ext, size_bytes, url, thumb_url, instantHit }]
+    selectedStagingId: null,
+    stageMode: 'welcome',    // 'welcome' | 'staging' | 'job'
+    stageJobId: null,
+    trackedJobIds: new Set(),
+    notifiedJobStates: new Map(),
+    stageLogVisible: false,
+
+    // Asset library state
+    assets: {
+      category: 'outputs',
+      folder: 'all',
+      query: '',
+      folders: ['.'],
+      items: [],
+      selectedRels: new Set(),
+      activeRel: null,
+      loadedOnce: false,
+    },
+
+    // Drag reorder state
+    draggedJobId: null,
+    uploading: false,
+  };
+
+  // ── DOM Shortcuts ───────────────────────────────────────────────────────
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  // ── Formatting Helpers ──────────────────────────────────────────────────
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function kindLabel(kind) {
+    if (kind === 'video') return '视频';
+    if (kind === 'image') return '图片';
+    if (kind === 'archive') return '压缩包';
+    return '文件';
+  }
+
+  // ── Restrained Bottom-Right Toast System ────────────────────────────────
+  const TOAST_ICONS = {
+    info: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    success: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+    warning: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+    error: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>',
+  };
+
+  function showToast(message, type = 'info', title = '', durationMs = null) {
+    const container = $('#toast-container');
+    if (!container) return;
+
+    while (container.children.length >= 4) {
+      container.firstElementChild.remove();
+    }
+
+    const defaultTitles = { info: '提示', success: '已完成', warning: '请注意', error: '操作未完成' };
+    const ms = durationMs ?? (type === 'error' ? 5200 : 3600);
+
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.innerHTML = `
+      <span class="toast-icon" aria-hidden="true">${TOAST_ICONS[type] || TOAST_ICONS.info}</span>
+      <div class="toast-body">
+        <div class="toast-title">${escHtml(title || defaultTitles[type] || '提示')}</div>
+        <div class="toast-msg">${escHtml(message)}</div>
+      </div>
+      <button type="button" class="toast-close" aria-label="关闭通知">✕</button>
+    `;
+
+    let timer = null;
+    const dismiss = () => {
+      if (el.classList.contains('leaving')) return;
+      clearTimeout(timer);
+      el.classList.add('leaving');
+      setTimeout(() => el.remove(), 190);
+    };
+
+    el.querySelector('.toast-close').addEventListener('click', dismiss);
+    el.addEventListener('mouseenter', () => clearTimeout(timer));
+    el.addEventListener('mouseleave', () => { timer = setTimeout(dismiss, 1800); });
+    container.appendChild(el);
+    timer = setTimeout(dismiss, ms);
+  }
+
+  // ── Clean Lightweight Modal ─────────────────────────────────────────────
+  let modalOnConfirm = null;
+
+  function openModal({ title, bodyHtml, confirmText = '确认', danger = false, onConfirm }) {
+    $('#modal-title').textContent = title;
+    $('#modal-body').innerHTML = bodyHtml;
+    const btnConfirm = $('#modal-confirm');
+    btnConfirm.textContent = confirmText;
+    btnConfirm.className = danger ? 'btn-ghost-danger btn-sm' : 'btn-primary btn-sm';
+    modalOnConfirm = onConfirm;
+    $('#modal-backdrop').classList.remove('hidden');
+    const firstInput = $('#modal-body input, #modal-body select');
+    if (firstInput) {
+      setTimeout(() => { firstInput.focus(); if (firstInput.select) firstInput.select(); }, 20);
+    }
+  }
+
+  function closeModal() {
+    $('#modal-backdrop').classList.add('hidden');
+    modalOnConfirm = null;
+  }
+
+  // ── API Client ──────────────────────────────────────────────────────────
+  async function apiJson(url, options = {}) {
+    const resp = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
+    }
+    return data;
+  }
+
+  // ── Browser-Side SHA-256 Instant Hash + Streaming XHR Upload ────────────
+  async function computeSha256Hex(file) {
+    if (!window.crypto || !window.crypto.subtle || file.size > 512 * 1024 * 1024) {
+      return '';
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const digest = await window.crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function uploadFileWithProgress(file, category, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const qs = new URLSearchParams({
+        category,
+        subfolder: '.',
+        filename: file.name,
+      });
+      xhr.open('POST', `/api/upload?${qs.toString()}`);
+      xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && onProgress) {
+          onProgress(Math.round((evt.loaded / evt.total) * 100), evt.loaded, evt.total);
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+            resolve(data);
+          } else {
+            reject(new Error(data.error || `上传失败 (HTTP ${xhr.status})`));
+          }
+        } catch (err) {
+          reject(new Error(`解析响应失败: ${err.message}`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('网络连接中断，上传失败'));
+      xhr.send(file);
+    });
+  }
+
+  function setUploadBanner(visible, text = '', pct = null, isHit = false) {
+    const banner = $('#upload-banner');
+    const txtEl = $('#upload-banner-text');
+    const pctEl = $('#upload-banner-pct');
+    const track = $('#upload-progress-track');
+    const fill = $('#upload-progress-fill');
+    if (!visible) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.classList.remove('hidden');
+    banner.classList.toggle('hit', !!isHit);
+    txtEl.textContent = text;
+    if (pct === null) {
+      pctEl.textContent = '';
+      track.classList.add('hidden');
+    } else {
+      pctEl.textContent = `${pct}%`;
+      track.classList.remove('hidden');
+      fill.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+    }
+  }
+
+  async function ingestFiles(fileList, category = 'inputs', { showBanner = false, dedupCategories = null } = {}) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return { items: [], hitCount: 0, uploadCount: 0, savedBytes: 0 };
+
+    if (showBanner) {
+      setUploadBanner(true, `🔍 正在本地计算 ${files.length} 个文件的 SHA-256 指纹...`, null, false);
+    }
+
+    const metas = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      if (showBanner && files.length > 1) {
+        setUploadBanner(true, `🔍 本地校验指纹 (${i + 1}/${files.length})：${f.name}`, null, false);
+      }
+      const sha256 = await computeSha256Hex(f);
+      metas.push({ name: f.name, size: f.size, sha256 });
+    }
+
+    let checkResults = [];
+    if (metas.some((m) => m.sha256)) {
+      try {
+        const res = await apiJson('/api/check-hashes', {
+          method: 'POST',
+          body: JSON.stringify({ items: metas, categories: dedupCategories }),
+        });
+        checkResults = res.results || [];
+      } catch (_) {
+        checkResults = [];
+      }
+    }
+
+    const resolved = [];
+    let hitCount = 0;
+    let uploadCount = 0;
+    let savedBytes = 0;
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const match = checkResults[i];
+      if (match && match.hit) {
+        hitCount++;
+        savedBytes += f.size;
+        resolved.push({
+          ...match,
+          instantHit: true,
+        });
+        continue;
+      }
+
+      uploadCount++;
+      if (showBanner) {
+        setUploadBanner(true, `⬆️ 正在上传 (${uploadCount})：${f.name}`, 0, false);
+      }
+      const uploaded = await uploadFileWithProgress(f, category, (pct) => {
+        if (showBanner) {
+          setUploadBanner(true, `⬆️ 正在上传：${f.name} (${formatBytes(f.size)})`, pct, false);
+        }
+      });
+      if (uploaded.deduplicated) {
+        hitCount++;
+        savedBytes += f.size;
+      }
+      resolved.push({
+        ...uploaded,
+        instantHit: !!uploaded.deduplicated,
+      });
+    }
+
+    return { items: resolved, hitCount, uploadCount, savedBytes };
+  }
+
+  // ── 0ms Floating Popovers ───────────────────────────────────────────────
+  function setOpenPopover(name) {
+    state.openPopover = (state.openPopover === name) ? null : name;
+    const isQueue = state.openPopover === 'queue';
+    const isTel = state.openPopover === 'telemetry';
+
+    $('#popover-queue').classList.toggle('open', isQueue);
+    $('#popover-queue').setAttribute('aria-hidden', String(!isQueue));
+    $('#pill-queue').classList.toggle('open', isQueue);
+    $('#pill-queue').setAttribute('aria-expanded', String(isQueue));
+
+    $('#popover-telemetry').classList.toggle('open', isTel);
+    $('#popover-telemetry').setAttribute('aria-hidden', String(!isTel));
+    $('#pill-telemetry').classList.toggle('open', isTel);
+    $('#pill-telemetry').setAttribute('aria-expanded', String(isTel));
+  }
+
+  // ── Navigation Tabs ─────────────────────────────────────────────────────
+  function switchTab(tab) {
+    state.activeTab = tab;
+    $$('.nav-tab').forEach((btn) => {
+      const on = btn.dataset.tab === tab;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    $('#view-workspace').classList.toggle('active', tab === 'workspace');
+    $('#view-assets').classList.toggle('active', tab === 'assets');
+
+    if (tab === 'assets') {
+      loadAssets();
+    }
+  }
+
+  // ── Render: Sidebar Character & Settings ────────────────────────────────
+  function renderHeads() {
+    const sel = $('#head-select');
+    if (!state.heads.length) {
+      sel.innerHTML = '<option value="">暂无已保存人物，请点击上方上传</option>';
+    } else {
+      sel.innerHTML = state.heads
+        .map((h) => `<option value="${escHtml(h.rel_path)}">${escHtml(h.rel_path)}</option>`)
+        .join('');
+    }
+
+    if (!state.selectedHead && state.heads.length) {
+      state.selectedHead = state.heads[0];
+    }
+
+    if (state.selectedHead && state.selectedHead.category === 'heads') {
+      sel.value = state.selectedHead.rel_path;
+    }
+
+    const box = $('#head-dropzone');
+    const img = $('#head-preview-img');
+    const empty = $('#head-empty-state');
+    if (state.selectedHead) {
+      box.classList.add('has-image');
+      img.src = state.selectedHead.thumb_url || state.selectedHead.url;
+      img.classList.remove('hidden');
+      empty.classList.add('hidden');
+    } else {
+      box.classList.remove('has-image');
+      img.classList.add('hidden');
+      empty.classList.remove('hidden');
+    }
+
+    renderExtraHeads();
+  }
+
+  function renderExtraHeads() {
+    const list = $('#extra-heads-list');
+    const badge = $('#multi-head-badge');
+    const total = (state.selectedHead ? 1 : 0) + state.extraHeads.length;
+    if (total > 1) {
+      badge.textContent = `融合 ${total} 图`;
+      badge.className = 'badge badge-emerald';
+    } else {
+      badge.textContent = '单图';
+      badge.className = 'badge badge-indigo';
+    }
+
+    if (!state.extraHeads.length) {
+      list.innerHTML = '';
+      return;
+    }
+
+    list.innerHTML = state.extraHeads
+      .map((item, idx) => `
+        <div class="extra-head-chip">
+          <img src="${escHtml(item.thumb_url || item.url)}" alt="${escHtml(item.name)}" />
+          <span title="${escHtml(item.name)}">${escHtml(item.name)}</span>
+          <button type="button" class="toast-close" data-remove-extra="${idx}" aria-label="移除参考图">✕</button>
+        </div>
+      `)
+      .join('');
+  }
+
+  function renderOutputFolders(selected = null) {
+    const sel = $('#output-folder-select');
+    const prev = selected ?? sel.value ?? '.';
+    const folders = state.outputFolders.length ? state.outputFolders : ['.'];
+    sel.innerHTML = folders
+      .map((f) => `<option value="${escHtml(f)}">${f === '.' ? '. (outputs 根目录)' : escHtml(f)}</option>`)
+      .join('');
+    sel.value = folders.includes(prev) ? prev : '.';
+  }
+
+  function updateAdvSummary() {
+    const threads = $('#opt-threads').value;
+    const sim = $('#opt-face-sim').value || '0.95';
+    $('#opt-threads-val').textContent = threads;
+    $('#adv-summary-badge').textContent = `${threads} 线程 · ${sim}`;
+  }
+
+  // ── Render: Staging List ────────────────────────────────────────────────
+  function renderStaging() {
+    const list = $('#staging-list');
+    const count = state.staging.length;
+    $('#staging-count').textContent = String(count);
+    $('#btn-clear-staging').classList.toggle('hidden', count === 0);
+    $('#btn-enqueue-label').textContent = count > 0
+      ? `开始换脸 · 加入处理队列 (${count})`
+      : '开始换脸 · 加入处理队列';
+
+    if (!count) {
+      list.innerHTML = `
+        <div class="staging-empty">
+          <div class="staging-empty-chips">
+            <span>JPG / PNG / WEBP</span>
+            <span>MP4 / MOV / MKV</span>
+            <span>⚡ 秒传复用</span>
+          </div>
+          <p class="staging-empty-title">暂无待处理素材</p>
+          <p class="staging-empty-sub">拖入单图、单视频或批量混合文件，已有云端素材 0 秒跳过上传。</p>
+        </div>
+      `;
+      return;
+    }
+
+    list.innerHTML = state.staging
+      .map((item) => {
+        const isSel = item.id === state.selectedStagingId;
+        const thumbHtml = item.kind === 'image'
+          ? `<img src="${escHtml(item.thumb_url || item.url)}" alt="${escHtml(item.name)}" />`
+          : `<span>${escHtml(item.ext || 'VID')}</span>`;
+        const hitBadge = item.instantHit
+          ? '<span class="badge badge-emerald">⚡ 秒传</span>'
+          : '';
+        return `
+          <div class="staging-item ${isSel ? 'selected' : ''}" data-staging-id="${escHtml(item.id)}">
+            <div class="st-thumb">${thumbHtml}</div>
+            <div class="st-info">
+              <div class="st-name" title="${escHtml(item.name)}">${escHtml(item.name)}</div>
+              <div class="st-meta">
+                <span>${kindLabel(item.kind)}</span>
+                <span>·</span>
+                <span class="tabular">${formatBytes(item.size_bytes)}</span>
+                ${hitBadge}
+              </div>
+            </div>
+            <button type="button" class="toast-close" data-remove-staging="${escHtml(item.id)}" aria-label="移除">✕</button>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function addItemsToStaging(items) {
+    let firstAdded = null;
+    for (const it of items) {
+      const uid = `${it.category}:${it.rel_path}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+      const entry = {
+        id: uid,
+        category: it.category,
+        rel_path: it.rel_path,
+        name: it.name,
+        kind: it.kind,
+        ext: it.ext,
+        size_bytes: it.size_bytes,
+        url: it.url,
+        thumb_url: it.thumb_url,
+        instantHit: !!it.instantHit,
+      };
+      state.staging.push(entry);
+      if (!firstAdded) firstAdded = entry;
+    }
+    if (firstAdded) {
+      state.selectedStagingId = firstAdded.id;
+      state.stageMode = 'staging';
+      renderStage();
+    }
+    renderStaging();
+  }
+
+  // ── Render: Right Preview Stage & Recent Strip ──────────────────────────
+  function setStageMedia(kind, url) {
+    const img = $('#stage-img');
+    const vid = $('#stage-video');
+    if (kind === 'video') {
+      img.classList.add('hidden');
+      if (vid.dataset.src !== url) {
+        vid.dataset.src = url;
+        vid.src = url;
+      }
+      vid.classList.remove('hidden');
+    } else {
+      vid.pause();
+      vid.classList.add('hidden');
+      img.src = url;
+      img.classList.remove('hidden');
+    }
+  }
+
+  function renderStage() {
+    const welcome = $('#stage-welcome');
+    const running = $('#stage-running');
+    const img = $('#stage-img');
+    const vid = $('#stage-video');
+    const tag = $('#stage-tag');
+    const title = $('#stage-title');
+    const btnLog = $('#btn-stage-log');
+    const btnCancel = $('#btn-stage-cancel');
+    const btnDl = $('#btn-stage-download');
+    const logBox = $('#stage-log-box');
+
+    const hideAllContent = () => {
+      welcome.classList.add('hidden');
+      running.classList.add('hidden');
+      img.classList.add('hidden');
+      vid.classList.add('hidden');
+      tag.classList.add('hidden');
+      btnLog.classList.add('hidden');
+      btnCancel.classList.add('hidden');
+      btnDl.classList.add('hidden');
+      logBox.classList.add('hidden');
+    };
+
+    // Priority 1: explicit staging item preview
+    if (state.stageMode === 'staging') {
+      const stItem = state.staging.find((x) => x.id === state.selectedStagingId);
+      if (stItem) {
+        hideAllContent();
+        tag.textContent = '原素材';
+        tag.className = 'stage-tag source';
+        title.textContent = stItem.name;
+        setStageMedia(stItem.kind, stItem.url);
+        return;
+      }
+      state.stageMode = 'welcome';
+    }
+
+    // Priority 2: explicit or active job preview
+    let job = null;
+    if (state.stageMode === 'job' && state.stageJobId) {
+      job = state.queue.jobs.find((j) => j.id === state.stageJobId) || null;
+    }
+    if (!job) {
+      job = state.queue.jobs.find((j) => j.status === 'running')
+        || state.queue.jobs.find((j) => j.status === 'done' && j.output_url)
+        || null;
+    }
+
+    if (job) {
+      hideAllContent();
+      state.stageJobId = job.id;
+      if (job.status === 'running' || job.status === 'pending') {
+        tag.textContent = job.status === 'running' ? '处理中' : '排队中';
+        tag.className = 'stage-tag running';
+        title.textContent = `${job.id} · ${job.filename}`;
+        btnCancel.classList.remove('hidden');
+        btnCancel.dataset.jobId = job.id;
+        running.classList.remove('hidden');
+        $('#stage-run-id').textContent = `${job.id} · ${job.head_label}`;
+        $('#stage-run-pct').textContent = `${Math.round(job.pct || 0)}%`;
+        $('#stage-run-file').textContent = job.filename;
+        $('#stage-run-bar').style.width = `${Math.min(100, Math.max(2, job.pct || 0))}%`;
+        $('#stage-run-meta').textContent = `${job.progress || '等待调度'} · 已耗时 ${job.elapsed || '-'}`;
+        return;
+      }
+
+      if (job.status === 'done' && job.output_url) {
+        tag.textContent = '已生成成品';
+        tag.className = 'stage-tag done';
+        title.textContent = `${job.id} · ${job.output_rel || job.filename}`;
+        btnDl.href = job.download_url;
+        btnDl.classList.remove('hidden');
+        if (job.log_tail) {
+          btnLog.classList.remove('hidden');
+          logBox.textContent = job.log_tail;
+          logBox.classList.toggle('hidden', !state.stageLogVisible);
+        }
+        setStageMedia(job.kind, job.output_url);
+        return;
+      }
+    }
+
+    // Priority 3: Idle Welcome Stage
+    hideAllContent();
+    title.textContent = '实时预览舞台';
+    welcome.classList.remove('hidden');
+    if (state.status) {
+      const eng = state.status.provider === 'cuda'
+        ? `⚡ CUDA GPU · ${state.status.encoder} 就绪`
+        : `⚡ CPU 引擎 · ${state.status.encoder} 就绪`;
+      $('#stage-engine-badge').textContent = eng;
+    }
+  }
+
+  function renderRecentStrip() {
+    const wrap = $('#recent-jobs-list');
+    const jobs = (state.queue.jobs || []).slice(0, 3);
+    if (!jobs.length) {
+      wrap.innerHTML = '<div class="recent-empty">提交任务后，此处实时呈现最新处理进度与成品直链</div>';
+      return;
+    }
+    wrap.innerHTML = jobs
+      .map((j) => {
+        const badgeMap = {
+          running: `<span class="badge badge-indigo tabular">${Math.round(j.pct)}%</span>`,
+          pending: '<span class="badge badge-amber">排队中</span>',
+          done: '<span class="badge badge-emerald">已完成</span>',
+          failed: '<span class="badge badge-rose">失败</span>',
+          cancelled: '<span class="badge badge-neutral">已取消</span>',
+        };
+        return `
+          <div class="recent-card ${j.status === 'running' ? 'running' : ''}" data-preview-job="${escHtml(j.id)}">
+            <div class="rc-top">
+              <span class="rc-name" title="${escHtml(j.filename)}">${escHtml(j.id)} ${escHtml(j.filename)}</span>
+              ${badgeMap[j.status] || ''}
+            </div>
+            <div class="rc-sub">
+              <span class="truncate">${escHtml(j.head_label)}</span>
+              <span class="tabular">${escHtml(j.elapsed)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // ── Render: Queue Pill & Floating Popover ───────────────────────────────
+  function renderQueue() {
+    const q = state.queue;
+    const active = q.active_count || 0;
+    const done = q.done_count || 0;
+
+    $('#queue-pulse').classList.toggle('hidden', (q.running_count || 0) === 0);
+    $('#pill-queue-label').textContent = active > 0
+      ? `📋 执行中 (${active})`
+      : (done > 0 ? `📋 执行中 (0) · 完成 ${done}` : '📋 执行中 (0)');
+
+    $('#queue-popover-summary').textContent =
+      `处理中 ${q.running_count || 0} · 排队 ${q.pending_count || 0} · 24h完成 ${done}`;
+    $('#btn-queue-zip').classList.toggle('hidden', done === 0);
+
+    const list = $('#queue-popover-list');
+    if (!q.jobs || !q.jobs.length) {
+      list.innerHTML = '<div class="empty-inline">当前没有执行中或 24 小时内完成的任务</div>';
+      renderRecentStrip();
+      renderStage();
+      return;
+    }
+
+    const pendingJobs = q.jobs.filter((j) => j.status === 'pending');
+
+    list.innerHTML = q.jobs
+      .map((j) => {
+        if (j.status === 'running') {
+          const pct = Math.min(100, Math.max(0, j.pct || 0));
+          return `
+            <div class="q-item running" data-job-id="${escHtml(j.id)}">
+              <div class="q-left">
+                <div class="q-info">
+                  <div class="q-title-row">
+                    <span class="q-id">${escHtml(j.id)}</span>
+                    <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                    <span class="badge badge-indigo">处理中</span>
+                  </div>
+                  <div class="q-meta">
+                    <span>${kindLabel(j.kind)}</span><span>·</span>
+                    <span>${escHtml(j.head_label)}</span><span>·</span>
+                    <span class="tabular">已耗时 ${escHtml(j.elapsed)}</span>
+                  </div>
+                  <div class="q-prog-line">${pct.toFixed(0)}% · ${escHtml(j.progress)}</div>
+                  <div class="progress-track"><div class="progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
+                </div>
+              </div>
+              <div class="q-actions">
+                <button type="button" class="btn-ghost-danger btn-xs" data-q-action="cancel" data-job-id="${escHtml(j.id)}">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                  <span>中止</span>
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (j.status === 'pending') {
+          const idx = pendingJobs.findIndex((p) => p.id === j.id);
+          const isFirst = idx === 0;
+          const isLast = idx === pendingJobs.length - 1;
+          return `
+            <div class="q-item pending" draggable="true" data-job-id="${escHtml(j.id)}">
+              <div class="q-left">
+                <span class="q-handle" title="按住拖拽调整排队顺序">⋮⋮</span>
+                <div class="q-info">
+                  <div class="q-title-row">
+                    <span class="q-id">${escHtml(j.id)}</span>
+                    <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                    <span class="badge badge-amber">排队中</span>
+                  </div>
+                  <div class="q-meta">
+                    <span>${kindLabel(j.kind)}</span><span>·</span>
+                    <span>${escHtml(j.head_label)}</span><span>·</span>
+                    <span>支持拖拽改序</span>
+                  </div>
+                </div>
+              </div>
+              <div class="q-actions">
+                <button type="button" class="btn-ghost btn-xs" data-q-action="up" data-job-id="${escHtml(j.id)}" ${isFirst ? 'disabled' : ''} title="上移">↑</button>
+                <button type="button" class="btn-ghost btn-xs" data-q-action="down" data-job-id="${escHtml(j.id)}" ${isLast ? 'disabled' : ''} title="下移">↓</button>
+                <button type="button" class="btn-ghost-danger btn-xs" data-q-action="cancel" data-job-id="${escHtml(j.id)}" title="取消">✕</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (j.status === 'done' && j.download_url) {
+          return `
+            <div class="q-item done" data-job-id="${escHtml(j.id)}">
+              <div class="q-left">
+                <div class="q-info">
+                  <div class="q-title-row">
+                    <span class="q-id">${escHtml(j.id)}</span>
+                    <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                    <span class="badge badge-emerald">已完成</span>
+                  </div>
+                  <div class="q-meta">
+                    <span>${kindLabel(j.kind)}</span><span>·</span>
+                    <span>${escHtml(j.head_label)}</span><span>·</span>
+                    <span class="tabular">耗时 ${escHtml(j.elapsed)}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="q-actions">
+                <button type="button" class="btn-ghost btn-xs" data-preview-job="${escHtml(j.id)}">预览</button>
+                <a class="btn-emerald btn-xs" href="${escHtml(j.download_url)}" download>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>下载</span>
+                </a>
+              </div>
+            </div>
+          `;
+        }
+
+        const isFail = j.status === 'failed';
+        return `
+          <div class="q-item ended" data-job-id="${escHtml(j.id)}">
+            <div class="q-left">
+              <div class="q-info">
+                <div class="q-title-row">
+                  <span class="q-id">${escHtml(j.id)}</span>
+                  <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                  <span class="badge ${isFail ? 'badge-rose' : 'badge-neutral'}">${isFail ? '未完成' : '已取消'}</span>
+                </div>
+                <div class="q-meta">
+                  <span class="truncate" title="${escHtml(j.progress)}">${escHtml(j.progress)}</span>
+                  <span>·</span>
+                  <span class="tabular">${escHtml(j.elapsed)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    renderRecentStrip();
+    renderStage();
+  }
+
+  // ── Render: Telemetry Pill & 30-Min Dual-Line SVG Chart ─────────────────
+  function renderTelemetry() {
+    const t = state.telemetry;
+    if (!t || !t.latest) return;
+    const latest = t.latest;
+    const gpuStr = latest.gpu !== null && latest.gpu !== undefined ? `${Math.round(latest.gpu)}%` : 'N/A';
+    const cpuStr = `${Math.round(latest.cpu || 0)}%`;
+
+    $('#pill-telemetry-label').textContent = `⚡ GPU ${gpuStr} · CPU ${cpuStr}`;
+    $('#telemetry-subtitle').textContent = `过去 30 分钟实时采样 · ${t.gpu_name || t.provider.toUpperCase()}`;
+    $('#telemetry-encoder-badge').textContent = t.encoder || 'libx264';
+
+    $('#kpi-gpu-cur').textContent = gpuStr;
+    $('#kpi-gpu-peak').textContent = t.gpu_peak !== null && t.gpu_peak !== undefined ? `峰值 ${Math.round(t.gpu_peak)}%` : '无独立 GPU';
+    $('#kpi-vram').textContent = latest.vram_total > 0 ? `${latest.vram_used.toFixed(1)} / ${latest.vram_total.toFixed(0)} GB` : 'N/A';
+    $('#kpi-gpu-name').textContent = t.gpu_name || t.provider.toUpperCase();
+    $('#kpi-cpu-cur').textContent = cpuStr;
+    $('#kpi-cpu-peak').textContent = `峰值 ${Math.round(t.cpu_peak || 0)}%`;
+    $('#kpi-engine').textContent = (t.provider || 'cpu').toUpperCase();
+
+    // Draw crisp SVG chart
+    const samples = t.samples || [];
+    const w = 540;
+    const h = 152;
+    const padL = 34;
+    const padR = 12;
+    const padT = 12;
+    const padB = 22;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const windowSec = t.window_seconds || 1800;
+    const nowTs = latest.ts || Date.now() / 1000;
+    const startTs = nowTs - windowSec;
+
+    const toXY = (ts, pct) => {
+      const xr = Math.min(Math.max((ts - startTs) / windowSec, 0), 1);
+      const yr = Math.min(Math.max((pct || 0) / 100, 0), 1);
+      return [padL + xr * plotW, padT + (1 - yr) * plotH];
+    };
+
+    const buildSeries = (key) => {
+      let pts = samples
+        .filter((s) => s[key] !== null && s[key] !== undefined)
+        .map((s) => toXY(s.ts, s[key]));
+      if (!pts.length) return { line: '', area: '' };
+      if (pts.length === 1) {
+        pts = [[Math.max(padL, pts[0][0] - 8), pts[0][1]], pts[0]];
+      }
+      const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+      const baseY = (padT + plotH).toFixed(1);
+      const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${baseY} L${pts[0][0].toFixed(1)},${baseY} Z`;
+      return { line, area };
+    };
+
+    const gpuSeries = buildSeries('gpu');
+    const cpuSeries = buildSeries('cpu');
+
+    const gridLines = [0, 25, 50, 75, 100]
+      .map((pct) => {
+        const y = (padT + (1 - pct / 100) * plotH).toFixed(1);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" stroke-width="1"/>
+          <text x="${padL - 6}" y="${Number(y) + 3}" text-anchor="end" font-size="10" fill="#94a3b8">${pct}%</text>
+        `;
+      })
+      .join('');
+
+    const timeLabels = [[30, '-30m'], [20, '-20m'], [10, '-10m'], [0, '现在']]
+      .map(([mins, lbl]) => {
+        const x = (padL + (1 - mins / 30) * plotW).toFixed(1);
+        const anchor = mins === 30 ? 'start' : (mins === 0 ? 'end' : 'middle');
+        return `<text x="${x}" y="${h - 5}" text-anchor="${anchor}" font-size="10" fill="#94a3b8">${lbl}</text>`;
+      })
+      .join('');
+
+    $('#telemetry-svg-wrap').innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
+        <defs>
+          <linearGradient id="grad-gpu" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#10b981" stop-opacity="0.01"/>
+          </linearGradient>
+          <linearGradient id="grad-cpu" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#6366f1" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#6366f1" stop-opacity="0.01"/>
+          </linearGradient>
+        </defs>
+        ${gridLines}
+        ${cpuSeries.area ? `<path d="${cpuSeries.area}" fill="url(#grad-cpu)"/>` : ''}
+        ${cpuSeries.line ? `<path d="${cpuSeries.line}" fill="none" stroke="#6366f1" stroke-width="1.8" stroke-linejoin="round"/>` : ''}
+        ${gpuSeries.area ? `<path d="${gpuSeries.area}" fill="url(#grad-gpu)"/>` : ''}
+        ${gpuSeries.line ? `<path d="${gpuSeries.line}" fill="none" stroke="#10b981" stroke-width="2.1" stroke-linejoin="round"/>` : ''}
+        ${timeLabels}
+      </svg>
+    `;
+  }
+
+  // ── Render: Asset Library ───────────────────────────────────────────────
+  function renderAssets() {
+    const a = state.assets;
+    $$('#asset-cat-tabs .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cat === a.category);
+    });
+
+    const folderSel = $('#asset-folder-filter');
+    const folderOpts = ['all', ...a.folders];
+    folderSel.innerHTML = folderOpts
+      .map((f) => `<option value="${escHtml(f)}">${f === 'all' ? '全部文件夹' : (f === '.' ? '. (根目录)' : escHtml(f))}</option>`)
+      .join('');
+    folderSel.value = folderOpts.includes(a.folder) ? a.folder : 'all';
+
+    const moveDest = $('#asset-batch-move-dest');
+    moveDest.innerHTML = a.folders
+      .map((f) => `<option value="${escHtml(f)}">${f === '.' ? '. (根目录)' : escHtml(f)}</option>`)
+      .join('');
+
+    const totalBytes = a.items.reduce((acc, it) => acc + (it.size_bytes || 0), 0);
+    $('#asset-stat-text').textContent = `共 ${a.items.length} 项 · ${formatBytes(totalBytes)}`;
+
+    // Batch selection bar
+    const selCnt = a.selectedRels.size;
+    $('#asset-batch-bar').classList.toggle('hidden', selCnt === 0);
+    $('#asset-selected-count').textContent = String(selCnt);
+
+    const grid = $('#asset-grid');
+    const empty = $('#assets-empty');
+    if (!a.items.length) {
+      grid.innerHTML = '';
+      empty.classList.remove('hidden');
+      a.activeRel = null;
+      renderAssetInspector();
+      return;
+    }
+
+    empty.classList.add('hidden');
+    if (!a.activeRel || !a.items.some((x) => x.rel_path === a.activeRel)) {
+      const firstMedia = a.items.find((x) => x.kind === 'image' || x.kind === 'video');
+      a.activeRel = (firstMedia || a.items[0]).rel_path;
+    }
+
+    grid.innerHTML = a.items
+      .map((it) => {
+        const isActive = it.rel_path === a.activeRel;
+        const isChecked = a.selectedRels.has(it.rel_path);
+        let mediaHtml = '';
+        if (it.kind === 'image') {
+          mediaHtml = `<img loading="lazy" src="${escHtml(it.thumb_url || it.url)}" alt="${escHtml(it.name)}" />`;
+        } else if (it.kind === 'video') {
+          mediaHtml = `
+            <video preload="metadata" muted playsinline src="${escHtml(it.url)}#t=0.1"></video>
+            <span class="play-badge" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            </span>
+          `;
+        } else {
+          mediaHtml = '<span style="color:#94a3b8;font-weight:700;font-size:13px;">ZIP</span>';
+        }
+
+        return `
+          <div class="asset-card ${isActive ? 'active' : ''}" data-asset-rel="${escHtml(it.rel_path)}">
+            <div class="asset-thumb">
+              <input type="checkbox" class="asset-check" data-check-rel="${escHtml(it.rel_path)}" ${isChecked ? 'checked' : ''} aria-label="选择 ${escHtml(it.name)}" />
+              <span class="asset-ext">${escHtml(it.ext || 'FILE')}</span>
+              ${mediaHtml}
+            </div>
+            <div class="asset-info">
+              <div class="asset-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+              <div class="asset-meta">
+                <span class="truncate">${it.folder === '.' ? '根目录' : escHtml(it.folder)}</span>
+                <span class="tabular">${formatBytes(it.size_bytes)}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    renderAssetInspector();
+  }
+
+  function renderAssetInspector() {
+    const a = state.assets;
+    const item = a.items.find((x) => x.rel_path === a.activeRel) || null;
+    const placeholder = $('#insp-placeholder');
+    const img = $('#insp-img');
+    const vid = $('#insp-video');
+    const meta = $('#insp-meta');
+    const badge = $('#insp-ext-badge');
+
+    if (!item) {
+      placeholder.classList.remove('hidden');
+      img.classList.add('hidden');
+      vid.pause();
+      vid.classList.add('hidden');
+      meta.classList.add('hidden');
+      badge.classList.add('hidden');
+      return;
+    }
+
+    placeholder.classList.add('hidden');
+    meta.classList.remove('hidden');
+    badge.classList.remove('hidden');
+    badge.textContent = item.ext || kindLabel(item.kind);
+
+    if (item.kind === 'video') {
+      img.classList.add('hidden');
+      if (vid.dataset.src !== item.url) {
+        vid.dataset.src = item.url;
+        vid.src = item.url;
+      }
+      vid.classList.remove('hidden');
+    } else if (item.kind === 'image') {
+      vid.pause();
+      vid.classList.add('hidden');
+      img.src = item.url;
+      img.classList.remove('hidden');
+    } else {
+      vid.pause();
+      vid.classList.add('hidden');
+      img.classList.add('hidden');
+      placeholder.textContent = `压缩包文件：${item.name}`;
+      placeholder.classList.remove('hidden');
+    }
+
+    $('#insp-name').textContent = item.name;
+    $('#insp-folder').textContent = item.folder === '.' ? '根目录' : item.folder;
+    $('#insp-size').textContent = formatBytes(item.size_bytes);
+    $('#insp-mtime').textContent = item.mtime_str;
+    $('#insp-rel').textContent = item.rel_path;
+    $('#insp-rel').title = item.rel_path;
+    $('#btn-insp-download').href = item.download_url;
+
+    const btnLoad = $('#btn-insp-load');
+    if (item.kind === 'archive') {
+      btnLoad.classList.add('hidden');
+    } else {
+      btnLoad.classList.remove('hidden');
+      btnLoad.textContent = a.category === 'heads'
+        ? '⚡ 设为当前 AI 人物头像'
+        : '⚡ 载入到工作台';
+    }
+  }
+
+  // ── Data Fetching & Polling ─────────────────────────────────────────────
+  async function loadStatus() {
+    try {
+      const data = await apiJson('/api/status');
+      state.status = data;
+      state.heads = data.heads || [];
+      state.outputFolders = data.output_folders || ['.'];
+
+      if (state.selectedHead && state.selectedHead.category === 'heads') {
+        const still = state.heads.find((h) => h.rel_path === state.selectedHead.rel_path);
+        if (!still) state.selectedHead = state.heads[0] || null;
+      }
+
+      const c = data.counts || {};
+      const totalAssets = (c.outputs || 0) + (c.inputs || 0) + (c.heads || 0);
+      $('#nav-assets-count').textContent = String(totalAssets);
+      $('#cnt-outputs').textContent = String(c.outputs || 0);
+      $('#cnt-inputs').textContent = String(c.inputs || 0);
+      $('#cnt-heads').textContent = String(c.heads || 0);
+
+      renderHeads();
+      renderOutputFolders();
+      renderStage();
+    } catch (err) {
+      console.warn('loadStatus failed:', err);
+    }
+  }
+
+  async function loadQueue() {
+    try {
+      const data = await apiJson('/api/queue');
+      // Notify user cleanly when a tracked job finishes or fails
+      let anyFinished = false;
+      for (const j of data.jobs || []) {
+        const prev = state.notifiedJobStates.get(j.id);
+        if (prev && prev !== j.status) {
+          if (j.status === 'done') {
+            showToast(`${j.filename} 换脸完成（耗时 ${j.elapsed}）`, 'success', `任务 ${j.id} 已完成`);
+            anyFinished = true;
+            if (state.stageJobId === j.id || state.stageMode !== 'staging') {
+              state.stageMode = 'job';
+              state.stageJobId = j.id;
+            }
+          } else if (j.status === 'failed') {
+            showToast(`${j.filename}：${j.progress}`, 'error', `任务 ${j.id} 未完成`);
+          }
+        }
+        state.notifiedJobStates.set(j.id, j.status);
+      }
+
+      state.queue = data;
+      renderQueue();
+      if (anyFinished) {
+        loadStatus();
+        if (state.activeTab === 'assets') loadAssets();
+      }
+    } catch (_) {
+      // ignore transient poll error
+    }
+  }
+
+  async function loadTelemetry() {
+    try {
+      const data = await apiJson('/api/telemetry');
+      state.telemetry = data;
+      renderTelemetry();
+    } catch (_) {
+      // ignore transient poll error
+    }
+  }
+
+  async function loadAssets() {
+    const a = state.assets;
+    try {
+      const qs = new URLSearchParams({
+        category: a.category,
+        folder: a.folder,
+        q: a.query,
+      });
+      const data = await apiJson(`/api/assets?${qs.toString()}`);
+      a.folders = data.folders || ['.'];
+      a.items = data.items || [];
+      a.loadedOnce = true;
+      // Prune selections no longer visible
+      const valid = new Set(a.items.map((x) => x.rel_path));
+      for (const r of Array.from(a.selectedRels)) {
+        if (!valid.has(r)) a.selectedRels.delete(r);
+      }
+      renderAssets();
+    } catch (err) {
+      showToast(err.message, 'error', '加载资产失败');
+    }
+  }
+
+  // ── Core User Actions ───────────────────────────────────────────────────
+  async function handleMainUpload(fileList) {
+    if (!fileList || !fileList.length || state.uploading) return;
+    state.uploading = true;
+    try {
+      const { items, hitCount, uploadCount, savedBytes } = await ingestFiles(fileList, 'inputs', {
+        showBanner: true,
+        dedupCategories: ['inputs', 'outputs', 'heads'],
+      });
+      if (!items.length) {
+        setUploadBanner(false);
+        return;
+      }
+
+      const savedStr = formatBytes(savedBytes);
+      if (hitCount > 0 && uploadCount === 0) {
+        setUploadBanner(true, `⚡ 秒传命中 ${hitCount} 个文件（省去 ${savedStr} 上传）`, null, true);
+        showToast(`已直接复用云端文件，省去 ${savedStr} 网络传输`, 'success', `⚡ 秒传命中 (${hitCount})`);
+      } else if (hitCount > 0) {
+        setUploadBanner(true, `⚡ 秒传 ${hitCount} 个（省去 ${savedStr}）+ 新上传 ${uploadCount} 个`, null, true);
+        showToast(`秒传 ${hitCount} 个，新上传 ${uploadCount} 个并写入索引`, 'success', '上传完成');
+      } else {
+        setUploadBanner(true, `✅ 已上传 ${uploadCount} 个文件并实时写入 SQLite 索引`, null, true);
+        showToast(`已上传 ${uploadCount} 个素材`, 'success', '上传完成');
+      }
+
+      loadStatus();
+
+      if ($('#opt-auto-enqueue').checked) {
+        await submitEnqueue(items);
+      } else {
+        addItemsToStaging(items);
+      }
+      setTimeout(() => setUploadBanner(false), 4500);
+    } catch (err) {
+      setUploadBanner(false);
+      showToast(err.message, 'error', '上传失败');
+    } finally {
+      state.uploading = false;
+    }
+  }
+
+  async function handleHeadUpload(fileList) {
+    if (!fileList || !fileList.length) return;
+    try {
+      const { items, hitCount, savedBytes } = await ingestFiles([fileList[0]], 'heads', {
+        showBanner: false,
+        dedupCategories: ['heads'],
+      });
+      if (!items.length) return;
+      state.selectedHead = items[0];
+      await loadStatus();
+      renderHeads();
+      if (hitCount > 0) {
+        showToast(`复用已有头像 ${items[0].name}（省去 ${formatBytes(savedBytes)}）`, 'success', '⚡ 头像秒传命中');
+      } else {
+        showToast(`已载入并归档头像：${items[0].name}`, 'success', '人物头像已更新');
+      }
+    } catch (err) {
+      showToast(err.message, 'error', '头像上传失败');
+    }
+  }
+
+  async function handleExtraHeadsUpload(fileList) {
+    if (!fileList || !fileList.length) return;
+    try {
+      const { items, hitCount, savedBytes } = await ingestFiles(fileList, 'heads', {
+        showBanner: false,
+        dedupCategories: ['heads'],
+      });
+      for (const it of items) {
+        const dupMain = state.selectedHead && state.selectedHead.rel_path === it.rel_path && state.selectedHead.category === it.category;
+        const dupExtra = state.extraHeads.some((x) => x.rel_path === it.rel_path && x.category === it.category);
+        if (!dupMain && !dupExtra) {
+          state.extraHeads.push(it);
+        }
+      }
+      renderExtraHeads();
+      loadStatus();
+      const suffix = hitCount > 0 ? `（其中 ${hitCount} 张秒传省去 ${formatBytes(savedBytes)}）` : '';
+      showToast(`已添加 ${items.length} 张平均脸参考图${suffix}`, 'success', '多图平均脸已更新');
+    } catch (err) {
+      showToast(err.message, 'error', '参考图上传失败');
+    }
+  }
+
+  async function submitEnqueue(overrideTargets = null) {
+    const targets = overrideTargets || state.staging;
+    if (!state.selectedHead) {
+      showToast('请先在左侧选择或上传一张 AI 人物头像', 'warning', '尚未选定人物');
+      return;
+    }
+    if (!targets.length) {
+      showToast('请先拖入至少一张图片或一段视频素材', 'warning', '尚未添加目标素材');
+      return;
+    }
+
+    const headSources = [
+      { category: state.selectedHead.category, rel_path: state.selectedHead.rel_path },
+      ...state.extraHeads.map((h) => ({ category: h.category, rel_path: h.rel_path })),
+    ];
+
+    const payload = {
+      head_sources: headSources,
+      targets: targets.map((t) => ({ category: t.category, rel_path: t.rel_path })),
+      output_folder: $('#output-folder-select').value || '.',
+      use_enhancer: $('#opt-enhancer').checked,
+      use_many_faces: $('#opt-many-faces').checked,
+      keep_fps: $('#opt-keep-fps').checked,
+      skip_nonswap_frame: $('#opt-skip-nonswap').checked,
+      face_sim_dist: parseFloat($('#opt-face-sim').value) || 0.95,
+      threads: parseInt($('#opt-threads').value, 10) || 4,
+    };
+
+    try {
+      const res = await apiJson('/api/queue/enqueue', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!overrideTargets) {
+        state.staging = [];
+        state.selectedStagingId = null;
+        renderStaging();
+      }
+      if (res.job_ids && res.job_ids.length) {
+        res.job_ids.forEach((id) => state.trackedJobIds.add(id));
+        state.stageMode = 'job';
+        state.stageJobId = res.job_ids[0];
+      }
+      if (res.queue) {
+        state.queue = res.queue;
+        for (const j of res.queue.jobs || []) {
+          state.notifiedJobStates.set(j.id, j.status);
+        }
+        renderQueue();
+      }
+      showToast(
+        `已加入全局队列 (${res.added} 个任务)，可随时继续上传追加新文件`,
+        'success',
+        '任务已入队'
+      );
+    } catch (err) {
+      showToast(err.message, 'error', '入队失败');
+    }
+  }
+
+  async function queueAction(action, jobId = '', extra = {}) {
+    try {
+      let endpoint = '';
+      let body = {};
+      if (action === 'cancel') {
+        endpoint = '/api/queue/cancel';
+        body = { job_id: jobId };
+      } else if (action === 'up' || action === 'down') {
+        endpoint = '/api/queue/move';
+        body = { job_id: jobId, direction: action };
+      } else if (action === 'reorder') {
+        endpoint = '/api/queue/reorder';
+        body = { src_id: jobId, dst_id: extra.dst_id };
+      } else if (action === 'cancel_all') {
+        endpoint = '/api/queue/cancel-pending';
+      } else if (action === 'clear_finished') {
+        endpoint = '/api/queue/clear-finished';
+      }
+      const res = await apiJson(endpoint, { method: 'POST', body: JSON.stringify(body) });
+      if (res.queue) {
+        state.queue = res.queue;
+        renderQueue();
+      }
+      if (action === 'cancel' && res.message) showToast(res.message, 'info', '任务队列');
+      if (action === 'cancel_all') showToast(res.cancelled ? `已取消 ${res.cancelled} 个排队任务` : '当前无排队任务', 'info');
+      if (action === 'clear_finished') showToast(res.cleared ? `已清理 ${res.cleared} 条历史记录` : '没有可清理的已结束记录', 'info');
+    } catch (err) {
+      showToast(err.message, 'error', '队列操作失败');
+    }
+  }
+
+  // ── Event Binding ───────────────────────────────────────────────────────
+  function bindEvents() {
+    // Prevent browser opening dropped files outside dropzones
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => e.preventDefault());
+
+    // Topbar Tabs
+    $$('.nav-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // 0ms Popover Triggers
+    $('#pill-queue').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setOpenPopover('queue');
+    });
+    $('#pill-telemetry').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setOpenPopover('telemetry');
+    });
+
+    // Close popovers on outside click or Escape
+    document.addEventListener('click', (e) => {
+      if (!state.openPopover) return;
+      if (e.target.closest('#popover-queue') || e.target.closest('#popover-telemetry')) return;
+      if (e.target.closest('#pill-queue') || e.target.closest('#pill-telemetry')) return;
+      setOpenPopover(null);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!$('#modal-backdrop').classList.contains('hidden')) closeModal();
+        else if (state.openPopover) setOpenPopover(null);
+      }
+    });
+
+    // Modal controls
+    $('#modal-close').addEventListener('click', closeModal);
+    $('#modal-cancel').addEventListener('click', closeModal);
+    $('#modal-backdrop').addEventListener('click', (e) => {
+      if (e.target === $('#modal-backdrop')) closeModal();
+    });
+    $('#modal-confirm').addEventListener('click', async () => {
+      if (!modalOnConfirm) return closeModal();
+      const fn = modalOnConfirm;
+      const keep = await fn();
+      if (keep !== false) closeModal();
+    });
+
+    // Sidebar: Head dropzone & library
+    const headDz = $('#head-dropzone');
+    const headInp = $('#head-file-input');
+    headDz.addEventListener('click', () => headInp.click());
+    headInp.addEventListener('change', () => {
+      handleHeadUpload(headInp.files);
+      headInp.value = '';
+    });
+    headDz.addEventListener('dragover', (e) => { e.preventDefault(); headDz.classList.add('drag-over'); });
+    headDz.addEventListener('dragleave', () => headDz.classList.remove('drag-over'));
+    headDz.addEventListener('drop', (e) => {
+      e.preventDefault();
+      headDz.classList.remove('drag-over');
+      if (e.dataTransfer?.files?.length) handleHeadUpload(e.dataTransfer.files);
+    });
+
+    $('#head-select').addEventListener('change', (e) => {
+      const found = state.heads.find((h) => h.rel_path === e.target.value);
+      if (found) {
+        state.selectedHead = found;
+        renderHeads();
+      }
+    });
+
+    $('#btn-refresh-heads').addEventListener('click', async () => {
+      await loadStatus();
+      showToast(`人物库已同步（共 ${state.heads.length} 位人物）`, 'info', '已刷新');
+    });
+
+    $('#btn-toggle-save-head').addEventListener('click', () => {
+      const row = $('#save-head-row');
+      row.classList.toggle('hidden');
+      if (!row.classList.contains('hidden')) {
+        $('#save-head-name').focus();
+      }
+    });
+
+    $('#btn-save-head-confirm').addEventListener('click', async () => {
+      if (!state.selectedHead) {
+        showToast('请先上传或选择一个人物头像', 'warning');
+        return;
+      }
+      const name = $('#save-head-name').value.trim();
+      try {
+        const res = await apiJson('/api/heads/save', {
+          method: 'POST',
+          body: JSON.stringify({
+            category: state.selectedHead.category,
+            rel_path: state.selectedHead.rel_path,
+            name,
+          }),
+        });
+        state.heads = res.heads || state.heads;
+        state.selectedHead = res.head;
+        $('#save-head-name').value = '';
+        $('#save-head-row').classList.add('hidden');
+        renderHeads();
+        loadStatus();
+        showToast(`已保存到人物库：${res.head.name}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error', '保存失败');
+      }
+    });
+
+    // Multi-head Norm Embedding
+    $('#btn-add-extra-heads').addEventListener('click', () => $('#extra-heads-input').click());
+    $('#extra-heads-input').addEventListener('change', (e) => {
+      handleExtraHeadsUpload(e.target.files);
+      e.target.value = '';
+    });
+    $('#extra-heads-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remove-extra]');
+      if (!btn) return;
+      const idx = parseInt(btn.dataset.removeExtra, 10);
+      if (!Number.isNaN(idx)) {
+        state.extraHeads.splice(idx, 1);
+        renderExtraHeads();
+      }
+    });
+
+    // New output folder modal
+    $('#btn-new-output-folder').addEventListener('click', () => {
+      openModal({
+        title: '新建输出归档文件夹',
+        bodyHtml: '<label class="field-label">文件夹名称（创建于 outputs/ 下）</label><input type="text" id="m-folder-name" class="text-input" placeholder="如：武打CG_第一镜" />',
+        confirmText: '创建文件夹',
+        onConfirm: async () => {
+          const name = ($('#m-folder-name')?.value || '').trim();
+          if (!name) { showToast('请输入文件夹名称', 'warning'); return false; }
+          try {
+            const res = await apiJson('/api/assets/folder', {
+              method: 'POST',
+              body: JSON.stringify({ category: 'outputs', name }),
+            });
+            await loadStatus();
+            renderOutputFolders(res.folder);
+            showToast(`已创建输出目录：${res.folder}`, 'success');
+          } catch (err) {
+            showToast(err.message, 'error');
+            return false;
+          }
+        },
+      });
+    });
+
+    // Advanced params live summary
+    $('#opt-threads').addEventListener('input', updateAdvSummary);
+    $('#opt-face-sim').addEventListener('input', updateAdvSummary);
+
+    // Main Unified Dropzone
+    const mainDz = $('#main-dropzone');
+    const mainInp = $('#main-file-input');
+    mainDz.addEventListener('click', () => mainInp.click());
+    mainInp.addEventListener('change', () => {
+      handleMainUpload(mainInp.files);
+      mainInp.value = '';
+    });
+    mainDz.addEventListener('dragover', (e) => { e.preventDefault(); mainDz.classList.add('drag-over'); });
+    mainDz.addEventListener('dragleave', () => mainDz.classList.remove('drag-over'));
+    mainDz.addEventListener('drop', (e) => {
+      e.preventDefault();
+      mainDz.classList.remove('drag-over');
+      if (e.dataTransfer?.files?.length) handleMainUpload(e.dataTransfer.files);
+    });
+
+    // Staging interactions
+    $('#staging-list').addEventListener('click', (e) => {
+      const rmBtn = e.target.closest('[data-remove-staging]');
+      if (rmBtn) {
+        e.stopPropagation();
+        const id = rmBtn.dataset.removeStaging;
+        state.staging = state.staging.filter((x) => x.id !== id);
+        if (state.selectedStagingId === id) {
+          state.selectedStagingId = state.staging[0]?.id || null;
+          if (!state.selectedStagingId) state.stageMode = 'welcome';
+        }
+        renderStaging();
+        renderStage();
+        return;
+      }
+      const row = e.target.closest('[data-staging-id]');
+      if (row) {
+        state.selectedStagingId = row.dataset.stagingId;
+        state.stageMode = 'staging';
+        renderStaging();
+        renderStage();
+      }
+    });
+
+    $('#btn-clear-staging').addEventListener('click', () => {
+      state.staging = [];
+      state.selectedStagingId = null;
+      if (state.stageMode === 'staging') state.stageMode = 'welcome';
+      renderStaging();
+      renderStage();
+    });
+
+    $('#btn-pick-from-assets').addEventListener('click', () => {
+      state.assets.category = 'inputs';
+      state.assets.folder = 'all';
+      switchTab('assets');
+    });
+
+    $('#btn-enqueue-submit').addEventListener('click', () => submitEnqueue());
+
+    // Stage actions
+    $('#btn-stage-log').addEventListener('click', () => {
+      state.stageLogVisible = !state.stageLogVisible;
+      renderStage();
+    });
+    $('#btn-stage-cancel').addEventListener('click', () => {
+      const jid = $('#btn-stage-cancel').dataset.jobId;
+      if (jid) queueAction('cancel', jid);
+    });
+    $('#btn-open-queue-from-stage').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setOpenPopover('queue');
+    });
+    $('#recent-jobs-list').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-preview-job]');
+      if (!card) return;
+      state.stageMode = 'job';
+      state.stageJobId = card.dataset.previewJob;
+      state.stageLogVisible = false;
+      renderStage();
+    });
+
+    // Queue Popover actions & HTML5 Drag-and-Drop Reorder
+    $('#btn-queue-clear').addEventListener('click', () => queueAction('clear_finished'));
+    $('#btn-queue-cancel-all').addEventListener('click', () => queueAction('cancel_all'));
+    $('#btn-queue-zip').addEventListener('click', async () => {
+      try {
+        const res = await apiJson('/api/queue/pack-zip', { method: 'POST', body: '{}' });
+        showToast(`已打包 ${res.count} 个成品，开始下载 ${res.name}`, 'success', '打包完成');
+        const a = document.createElement('a');
+        a.href = res.download_url;
+        a.download = res.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        loadStatus();
+      } catch (err) {
+        showToast(err.message, 'warning', '打包提示');
+      }
+    });
+
+    const qList = $('#queue-popover-list');
+    qList.addEventListener('click', (e) => {
+      const previewBtn = e.target.closest('[data-preview-job]');
+      if (previewBtn) {
+        state.stageMode = 'job';
+        state.stageJobId = previewBtn.dataset.previewJob;
+        state.stageLogVisible = false;
+        switchTab('workspace');
+        renderStage();
+        setOpenPopover(null);
+        return;
+      }
+      const actBtn = e.target.closest('[data-q-action]');
+      if (actBtn) {
+        queueAction(actBtn.dataset.qAction, actBtn.dataset.jobId);
+      }
+    });
+
+    qList.addEventListener('dragstart', (e) => {
+      const item = e.target.closest('.q-item.pending[draggable="true"]');
+      if (!item) return;
+      state.draggedJobId = item.dataset.jobId;
+      item.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', state.draggedJobId);
+    });
+    qList.addEventListener('dragend', () => {
+      state.draggedJobId = null;
+      qList.querySelectorAll('.q-item').forEach((el) => el.classList.remove('dragging', 'drag-over'));
+    });
+    qList.addEventListener('dragover', (e) => {
+      const item = e.target.closest('.q-item.pending[draggable="true"]');
+      if (!item || !state.draggedJobId || item.dataset.jobId === state.draggedJobId) return;
+      e.preventDefault();
+      qList.querySelectorAll('.q-item.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      item.classList.add('drag-over');
+    });
+    qList.addEventListener('dragleave', (e) => {
+      const item = e.target.closest('.q-item.pending[draggable="true"]');
+      if (item) item.classList.remove('drag-over');
+    });
+    qList.addEventListener('drop', (e) => {
+      const item = e.target.closest('.q-item.pending[draggable="true"]');
+      if (!item || !state.draggedJobId) return;
+      e.preventDefault();
+      const targetId = item.dataset.jobId;
+      const srcId = state.draggedJobId;
+      state.draggedJobId = null;
+      item.classList.remove('drag-over');
+      if (targetId && targetId !== srcId) {
+        queueAction('reorder', srcId, { dst_id: targetId });
+      }
+    });
+
+    // ── Asset Library Events ──────────────────────────────────────────────
+    $('#asset-cat-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.assets.category = btn.dataset.cat;
+      state.assets.folder = 'all';
+      state.assets.selectedRels.clear();
+      state.assets.activeRel = null;
+      loadAssets();
+    });
+
+    $('#asset-folder-filter').addEventListener('change', (e) => {
+      state.assets.folder = e.target.value;
+      state.assets.selectedRels.clear();
+      loadAssets();
+    });
+
+    let searchTimer = null;
+    $('#asset-search').addEventListener('input', (e) => {
+      state.assets.query = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadAssets, 180);
+    });
+
+    $('#btn-asset-refresh').addEventListener('click', () => {
+      loadStatus();
+      loadAssets();
+      showToast('资产列表已刷新', 'info');
+    });
+
+    $('#btn-asset-new-folder').addEventListener('click', () => {
+      openModal({
+        title: `新建文件夹 (${state.assets.category})`,
+        bodyHtml: '<label class="field-label">文件夹名称</label><input type="text" id="m-asset-folder" class="text-input" placeholder="如：特写镜头" />',
+        confirmText: '新建',
+        onConfirm: async () => {
+          const name = ($('#m-asset-folder')?.value || '').trim();
+          if (!name) { showToast('请输入文件夹名称', 'warning'); return false; }
+          try {
+            const res = await apiJson('/api/assets/folder', {
+              method: 'POST',
+              body: JSON.stringify({ category: state.assets.category, name }),
+            });
+            state.assets.folder = res.folder;
+            await loadAssets();
+            loadStatus();
+            showToast(`已新建文件夹：${res.folder}`, 'success');
+          } catch (err) {
+            showToast(err.message, 'error');
+            return false;
+          }
+        },
+      });
+    });
+
+    $('#asset-grid').addEventListener('click', (e) => {
+      const chk = e.target.closest('.asset-check');
+      if (chk) {
+        e.stopPropagation();
+        const rel = chk.dataset.checkRel;
+        if (chk.checked) state.assets.selectedRels.add(rel);
+        else state.assets.selectedRels.delete(rel);
+        $('#asset-batch-bar').classList.toggle('hidden', state.assets.selectedRels.size === 0);
+        $('#asset-selected-count').textContent = String(state.assets.selectedRels.size);
+        return;
+      }
+      const card = e.target.closest('.asset-card');
+      if (card) {
+        state.assets.activeRel = card.dataset.assetRel;
+        $$('#asset-grid .asset-card').forEach((c) => c.classList.toggle('active', c === card));
+        renderAssetInspector();
+      }
+    });
+
+    $('#btn-asset-select-all').addEventListener('click', () => {
+      state.assets.items.forEach((it) => state.assets.selectedRels.add(it.rel_path));
+      renderAssets();
+    });
+    $('#btn-asset-clear-sel').addEventListener('click', () => {
+      state.assets.selectedRels.clear();
+      renderAssets();
+    });
+
+    $('#btn-asset-batch-move').addEventListener('click', async () => {
+      const rels = Array.from(state.assets.selectedRels);
+      const dest = $('#asset-batch-move-dest').value || '.';
+      if (!rels.length) return;
+      try {
+        const res = await apiJson('/api/assets/move', {
+          method: 'POST',
+          body: JSON.stringify({ category: state.assets.category, rel_paths: rels, dest_folder: dest }),
+        });
+        state.assets.selectedRels.clear();
+        await loadAssets();
+        loadStatus();
+        showToast(`已移动 ${res.moved} 个文件到 ${dest}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error', '移动失败');
+      }
+    });
+
+    $('#btn-asset-batch-delete').addEventListener('click', () => {
+      const rels = Array.from(state.assets.selectedRels);
+      if (!rels.length) return;
+      openModal({
+        title: '确认删除选中文件',
+        bodyHtml: `<p>确定永久删除选中的 <strong>${rels.length}</strong> 个文件吗？此操作将同步清理 SQLite 索引且不可撤销。</p>`,
+        confirmText: `确认删除 (${rels.length})`,
+        danger: true,
+        onConfirm: async () => {
+          try {
+            const res = await apiJson('/api/assets/delete', {
+              method: 'POST',
+              body: JSON.stringify({ category: state.assets.category, rel_paths: rels }),
+            });
+            state.assets.selectedRels.clear();
+            await loadAssets();
+            loadStatus();
+            showToast(`已删除 ${res.deleted} 个文件`, 'success');
+          } catch (err) {
+            showToast(err.message, 'error', '删除失败');
+            return false;
+          }
+        },
+      });
+    });
+
+    // Inspector Actions
+    $('#btn-insp-load').addEventListener('click', () => {
+      const item = state.assets.items.find((x) => x.rel_path === state.assets.activeRel);
+      if (!item) return;
+      if (state.assets.category === 'heads' && item.kind === 'image') {
+        state.selectedHead = item;
+        renderHeads();
+        switchTab('workspace');
+        showToast(`已切换当前 AI 人物头像：${item.name}`, 'success');
+      } else if (item.kind === 'image' || item.kind === 'video') {
+        addItemsToStaging([{ ...item, instantHit: false }]);
+        switchTab('workspace');
+        showToast(`已载入「${item.name}」到工作台`, 'success');
+      }
+    });
+
+    $('#btn-insp-rename').addEventListener('click', () => {
+      const item = state.assets.items.find((x) => x.rel_path === state.assets.activeRel);
+      if (!item) return;
+      openModal({
+        title: '重命名文件',
+        bodyHtml: `<label class="field-label">新文件名</label><input type="text" id="m-rename-val" class="text-input" value="${escHtml(item.name)}" />`,
+        confirmText: '保存名称',
+        onConfirm: async () => {
+          const newName = ($('#m-rename-val')?.value || '').trim();
+          if (!newName) { showToast('请输入新文件名', 'warning'); return false; }
+          try {
+            const res = await apiJson('/api/assets/rename', {
+              method: 'POST',
+              body: JSON.stringify({ category: state.assets.category, rel_path: item.rel_path, new_name: newName }),
+            });
+            state.assets.activeRel = res.rel_path;
+            await loadAssets();
+            loadStatus();
+            showToast(`已重命名为：${newName}`, 'success');
+          } catch (err) {
+            showToast(err.message, 'error', '重命名失败');
+            return false;
+          }
+        },
+      });
+    });
+
+    $('#btn-insp-move').addEventListener('click', () => {
+      const item = state.assets.items.find((x) => x.rel_path === state.assets.activeRel);
+      if (!item) return;
+      const opts = state.assets.folders
+        .map((f) => `<option value="${escHtml(f)}" ${f === item.folder ? 'selected' : ''}>${f === '.' ? '. (根目录)' : escHtml(f)}</option>`)
+        .join('');
+      openModal({
+        title: '移动文件到文件夹',
+        bodyHtml: `<label class="field-label">目标文件夹</label><select id="m-move-dest" class="select-input">${opts}</select>`,
+        confirmText: '确认移动',
+        onConfirm: async () => {
+          const dest = $('#m-move-dest')?.value || '.';
+          try {
+            await apiJson('/api/assets/move', {
+              method: 'POST',
+              body: JSON.stringify({ category: state.assets.category, rel_paths: [item.rel_path], dest_folder: dest }),
+            });
+            await loadAssets();
+            loadStatus();
+            showToast(`已移动到 ${dest}`, 'success');
+          } catch (err) {
+            showToast(err.message, 'error', '移动失败');
+            return false;
+          }
+        },
+      });
+    });
+
+    $('#btn-insp-delete').addEventListener('click', () => {
+      const item = state.assets.items.find((x) => x.rel_path === state.assets.activeRel);
+      if (!item) return;
+      openModal({
+        title: '确认删除文件',
+        bodyHtml: `<p>确定永久删除 <strong>${escHtml(item.name)}</strong> 吗？</p>`,
+        confirmText: '确认删除',
+        danger: true,
+        onConfirm: async () => {
+          try {
+            await apiJson('/api/assets/delete', {
+              method: 'POST',
+              body: JSON.stringify({ category: state.assets.category, rel_paths: [item.rel_path] }),
+            });
+            state.assets.activeRel = null;
+            await loadAssets();
+            loadStatus();
+            showToast(`已删除 ${item.name}`, 'success');
+          } catch (err) {
+            showToast(err.message, 'error', '删除失败');
+            return false;
+          }
+        },
+      });
+    });
+  }
+
+  // ── Bootstrap ───────────────────────────────────────────────────────────
+  async function init() {
+    bindEvents();
+    updateAdvSummary();
+    await Promise.all([loadStatus(), loadQueue(), loadTelemetry()]);
+    if (state.status) {
+      $('#opt-threads').value = String(state.status.default_threads || 4);
+      $('#opt-face-sim').value = String(state.status.default_face_sim_dist || 0.95);
+      updateAdvSummary();
+    }
+    // Lightweight reactive polling
+    setInterval(loadQueue, 2000);
+    setInterval(loadTelemetry, 3000);
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

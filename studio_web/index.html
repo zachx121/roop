@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roop Studio · AI 人物克隆工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M16 7l-9 4.5 9 4.5 9-4.5L16 7zm-9 9l9 4.5 9-4.5m-18 4.5L16 25l9-4.5' stroke='%23fff' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- ══════════════ Fixed 56px Top Navigation Bar ══════════════ -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand" title="Roop Studio">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+            <path d="M2 17l10 5 10-5"/>
+            <path d="M2 12l10 5 10-5"/>
+          </svg>
+        </span>
+        <span class="brand-name">Roop Studio</span>
+      </div>
+
+      <span class="topbar-divider" aria-hidden="true"></span>
+
+      <nav class="nav-tabs" role="tablist" aria-label="主功能切换">
+        <button type="button" class="nav-tab active" data-tab="workspace" role="tab" aria-selected="true">
+          <span class="tab-emoji" aria-hidden="true">🎬</span>
+          <span>换脸工作台</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="assets" role="tab" aria-selected="false">
+          <span class="tab-emoji" aria-hidden="true">🗂️</span>
+          <span>资产库</span>
+          <span class="nav-count" id="nav-assets-count">0</span>
+        </button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" id="pill-queue" class="top-pill pill-queue" aria-expanded="false" aria-controls="popover-queue">
+        <span class="pulse-dot hidden" id="queue-pulse"></span>
+        <span id="pill-queue-label">📋 执行中 (0)</span>
+        <span class="pill-caret" aria-hidden="true">▾</span>
+      </button>
+
+      <button type="button" id="pill-telemetry" class="top-pill pill-telemetry" aria-expanded="false" aria-controls="popover-telemetry">
+        <span id="pill-telemetry-label">⚡ GPU -- · CPU --</span>
+        <span class="pill-caret" aria-hidden="true">▾</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ══════════════ 0ms Floating Popover: Task Queue ══════════════ -->
+  <section id="popover-queue" class="floating-popover popover-queue" role="dialog" aria-label="全局任务队列" aria-hidden="true">
+    <div class="popover-head">
+      <div class="popover-head-left">
+        <h3 class="popover-title">全局任务队列</h3>
+        <span class="popover-sub" id="queue-popover-summary">处理中 0 · 排队 0 · 24h完成 0</span>
+      </div>
+      <div class="popover-head-actions">
+        <button type="button" class="btn-ghost btn-xs" id="btn-queue-clear">清理已结束</button>
+        <button type="button" class="btn-ghost-danger btn-xs" id="btn-queue-cancel-all">取消全部排队</button>
+      </div>
+    </div>
+
+    <div class="popover-body queue-list" id="queue-popover-list">
+      <div class="empty-inline">当前没有执行中或 24 小时内的任务</div>
+    </div>
+
+    <div class="popover-foot">
+      <span class="popover-hint">仅展示近 24 小时任务，更早产物请前往「资产库」</span>
+      <button type="button" class="btn-subtle btn-xs hidden" id="btn-queue-zip">📦 打包全部 (.zip)</button>
+    </div>
+  </section>
+
+  <!-- ══════════════ 0ms Floating Popover: Hardware Telemetry ══════════════ -->
+  <section id="popover-telemetry" class="floating-popover popover-telemetry" role="dialog" aria-label="硬件性能监控" aria-hidden="true">
+    <div class="popover-head">
+      <div class="popover-head-left">
+        <h3 class="popover-title">硬件实时监控</h3>
+        <span class="popover-sub" id="telemetry-subtitle">过去 30 分钟利用率</span>
+      </div>
+      <span class="badge badge-neutral" id="telemetry-encoder-badge">libx264</span>
+    </div>
+
+    <div class="telemetry-kpis">
+      <div class="kpi-box">
+        <div class="kpi-label"><i class="dot dot-emerald"></i>GPU 利用率</div>
+        <div class="kpi-val tabular" id="kpi-gpu-cur">--</div>
+        <div class="kpi-meta tabular" id="kpi-gpu-peak">峰值 --</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">显存 VRAM</div>
+        <div class="kpi-val tabular" id="kpi-vram">N/A</div>
+        <div class="kpi-meta" id="kpi-gpu-name">检测中</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label"><i class="dot dot-indigo"></i>CPU 利用率</div>
+        <div class="kpi-val tabular" id="kpi-cpu-cur">--</div>
+        <div class="kpi-meta tabular" id="kpi-cpu-peak">峰值 --</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">推理引擎</div>
+        <div class="kpi-val" id="kpi-engine">--</div>
+        <div class="kpi-meta">每 3s 采样</div>
+      </div>
+    </div>
+
+    <div class="telemetry-chart-wrap" id="telemetry-svg-wrap">
+      <!-- Rendered client-side as crisp responsive SVG -->
+    </div>
+  </section>
+
+  <!-- ══════════════ VIEW 1: Face-Swap Workbench ══════════════ -->
+  <div id="view-workspace" class="view-shell view-workspace active">
+    <!-- Left Fixed Sidebar (312px) -->
+    <aside class="sidebar">
+      <!-- Character Head Card -->
+      <div class="sb-section">
+        <div class="sb-head">
+          <span class="sb-title">AI 人物头像</span>
+          <div class="sb-actions">
+            <button type="button" class="icon-btn" id="btn-refresh-heads" title="刷新人物库与目录">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button type="button" class="link-btn" id="btn-toggle-save-head">保存到人物库</button>
+          </div>
+        </div>
+
+        <div class="head-preview-box" id="head-dropzone" tabindex="0" role="button" aria-label="上传或更换 AI 人物头像">
+          <img id="head-preview-img" class="head-preview-img hidden" alt="AI 人物头像预览" />
+          <div class="head-empty" id="head-empty-state">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span>点击或拖入人物头像</span>
+          </div>
+          <div class="head-overlay-bar">点击或拖入更换头像（自动秒传）</div>
+          <input type="file" id="head-file-input" accept="image/*" hidden />
+        </div>
+
+        <div class="inline-save-head hidden" id="save-head-row">
+          <input type="text" id="save-head-name" class="input-sm" placeholder="人物名称，如 hero_v1" />
+          <button type="button" class="btn-primary btn-xs" id="btn-save-head-confirm">保存</button>
+        </div>
+
+        <div class="field-row mt-8">
+          <label class="field-label" for="head-select">人物库 (heads/)</label>
+          <select id="head-select" class="select-input">
+            <option value="">暂无已保存人物</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Multi-Image Norm Embedding Accordion -->
+      <details class="sb-accordion" id="acc-multi-head">
+        <summary class="sb-acc-summary">
+          <span class="sb-acc-title">🧬 多图平均脸融合</span>
+          <span class="badge badge-indigo" id="multi-head-badge">单图</span>
+        </summary>
+        <div class="sb-acc-body">
+          <p class="help-text">添加同人物多角度参考图（自动秒传），运行时通过 <code>--sources</code> 融合 L2 Norm Embedding。</p>
+          <button type="button" class="btn-dashed btn-sm w-full" id="btn-add-extra-heads">
+            + 添加参考图（支持多选）
+          </button>
+          <input type="file" id="extra-heads-input" accept="image/*" multiple hidden />
+          <div class="extra-heads-list" id="extra-heads-list"></div>
+        </div>
+      </details>
+
+      <!-- Output Folder & Switches -->
+      <div class="sb-section">
+        <div class="field-row">
+          <div class="field-label-bar">
+            <label class="field-label" for="output-folder-select">输出归档文件夹 (outputs/)</label>
+            <button type="button" class="link-btn" id="btn-new-output-folder">+ 新建</button>
+          </div>
+          <select id="output-folder-select" class="select-input">
+            <option value=".">. (根目录)</option>
+          </select>
+        </div>
+
+        <div class="toggle-group mt-10">
+          <label class="toggle-row">
+            <span class="toggle-text">
+              <span class="toggle-name">GFPGAN 面部增强</span>
+              <span class="toggle-desc">特写镜头推荐开启</span>
+            </span>
+            <input type="checkbox" id="opt-enhancer" class="switch" />
+          </label>
+
+          <label class="toggle-row">
+            <span class="toggle-text">
+              <span class="toggle-name">大动作 / 多人模式</span>
+              <span class="toggle-desc">启用 many-faces</span>
+            </span>
+            <input type="checkbox" id="opt-many-faces" class="switch" checked />
+          </label>
+
+          <label class="toggle-row">
+            <span class="toggle-text">
+              <span class="toggle-name">保持原视频帧率</span>
+              <span class="toggle-desc">启用 keep-fps</span>
+            </span>
+            <input type="checkbox" id="opt-keep-fps" class="switch" checked />
+          </label>
+        </div>
+      </div>
+
+      <!-- Advanced Parameters Accordion -->
+      <details class="sb-accordion" id="acc-advanced">
+        <summary class="sb-acc-summary">
+          <span class="sb-acc-title">⚙️ 高级参数</span>
+          <span class="badge badge-neutral tabular" id="adv-summary-badge">4 线程 · 0.95</span>
+        </summary>
+        <div class="sb-acc-body">
+          <label class="toggle-row compact">
+            <span class="toggle-text">
+              <span class="toggle-name">剔除未替换帧</span>
+              <span class="toggle-desc">skip_nonswap_frame</span>
+            </span>
+            <input type="checkbox" id="opt-skip-nonswap" class="switch" />
+          </label>
+
+          <div class="field-row mt-8">
+            <div class="field-label-bar">
+              <label class="field-label" for="opt-face-sim">FACE_SIM_DIST</label>
+              <span class="field-hint">默认 0.95</span>
+            </div>
+            <input type="number" id="opt-face-sim" class="text-input tabular" value="0.95" min="0.1" max="2.0" step="0.05" />
+          </div>
+
+          <div class="field-row mt-8">
+            <div class="field-label-bar">
+              <label class="field-label" for="opt-threads">执行线程数</label>
+              <span class="badge badge-indigo tabular" id="opt-threads-val">4</span>
+            </div>
+            <input type="range" id="opt-threads" class="range-input" min="1" max="24" step="1" value="4" />
+          </div>
+        </div>
+      </details>
+    </aside>
+
+    <!-- Right Main Workbench Canvas -->
+    <main class="workspace-main">
+      <!-- Left Card: Unified Instant Dropzone & Staging Queue -->
+      <section class="panel card-ingest">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">目标素材上传</h2>
+            <p class="panel-sub">单图、单视频或多文件混合 · 运行中可随时继续追加</p>
+          </div>
+          <label class="inline-switch" title="开启后上传或秒传完成立刻追加到全局队列尾部">
+            <span>上传后自动入队</span>
+            <input type="checkbox" id="opt-auto-enqueue" class="switch switch-sm" />
+          </label>
+        </div>
+
+        <!-- Single Clean Unified Dropzone -->
+        <div class="dropzone" id="main-dropzone" tabindex="0" role="button" aria-label="拖拽或点击上传目标图片或视频">
+          <div class="dz-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div class="dz-title">拖入图片或视频，或点击浏览文件</div>
+          <div class="dz-desc">支持图片与视频单选或混合批量 · 浏览器端 SHA-256 真秒传</div>
+          <input type="file" id="main-file-input" accept="image/*,video/*" multiple hidden />
+        </div>
+
+        <!-- Upload & Instant Hash Status Banner -->
+        <div class="upload-banner hidden" id="upload-banner">
+          <div class="upload-banner-row">
+            <span class="upload-banner-text" id="upload-banner-text">准备校验...</span>
+            <span class="upload-banner-pct tabular" id="upload-banner-pct"></span>
+          </div>
+          <div class="progress-track hidden" id="upload-progress-track">
+            <div class="progress-fill" id="upload-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <!-- Staged Target Media List -->
+        <div class="staging-wrap">
+          <div class="staging-head">
+            <span class="staging-label">待处理清单 <strong class="tabular" id="staging-count">0</strong></span>
+            <div class="staging-head-actions">
+              <button type="button" class="link-btn" id="btn-pick-from-assets">从资产库选取</button>
+              <button type="button" class="link-btn text-muted hidden" id="btn-clear-staging">清空</button>
+            </div>
+          </div>
+
+          <div class="staging-list" id="staging-list">
+            <div class="staging-empty">
+              <div class="staging-empty-chips">
+                <span>JPG / PNG / WEBP</span>
+                <span>MP4 / MOV / MKV</span>
+                <span>⚡ 秒传复用</span>
+              </div>
+              <p class="staging-empty-title">暂无待处理素材</p>
+              <p class="staging-empty-sub">拖入单图、单视频或批量混合文件，已有云端素材 0 秒跳过上传。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Primary Action Footer -->
+        <div class="ingest-footer">
+          <button type="button" class="btn-primary btn-lg w-full" id="btn-enqueue-submit">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span id="btn-enqueue-label">开始换脸 · 加入处理队列</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Right Card: Live Preview Stage & Recent Activity -->
+      <section class="panel card-stage">
+        <div class="panel-head">
+          <div class="stage-head-title-wrap">
+            <span class="stage-tag hidden" id="stage-tag">成品</span>
+            <h2 class="panel-title truncate" id="stage-title">实时预览舞台</h2>
+          </div>
+          <div class="stage-head-actions">
+            <button type="button" class="btn-ghost btn-xs hidden" id="btn-stage-log">运行日志</button>
+            <button type="button" class="btn-ghost-danger btn-xs hidden" id="btn-stage-cancel">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+              <span>中止</span>
+            </button>
+            <a class="btn-emerald btn-xs hidden" id="btn-stage-download" href="#" download>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>下载成品</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Dark Cinema Stage -->
+        <div class="stage-viewport" id="stage-viewport">
+          <!-- Mode: Welcome / Idle -->
+          <div class="stage-welcome" id="stage-welcome">
+            <div class="welcome-badge" id="stage-engine-badge">⚡ 引擎就绪</div>
+            <h3>准备就绪，随时开始创作</h3>
+            <p>左侧选定 AI 人物头像，拖入单张图片、视频或批量混合文件，系统将通过零落盘流式管线全速渲染。</p>
+            <div class="welcome-steps">
+              <span><strong>1</strong> 选定人物头像</span>
+              <span><strong>2</strong> 拖入目标素材</span>
+              <span><strong>3</strong> 自动排队出片</span>
+            </div>
+          </div>
+
+          <!-- Mode: Running Job Live Progress -->
+          <div class="stage-running hidden" id="stage-running">
+            <div class="running-chip">
+              <span class="pulse-dot"></span>
+              <span id="stage-run-id">#1 处理中</span>
+            </div>
+            <div class="running-pct tabular" id="stage-run-pct">0%</div>
+            <div class="running-file truncate" id="stage-run-file">video.mp4</div>
+            <div class="stage-prog-track">
+              <div class="stage-prog-fill" id="stage-run-bar" style="width:0%"></div>
+            </div>
+            <div class="running-meta" id="stage-run-meta">正在初始化推理引擎...</div>
+          </div>
+
+          <!-- Mode: Media Preview -->
+          <img id="stage-img" class="stage-media hidden" alt="预览画面" />
+          <video id="stage-video" class="stage-media hidden" controls playsinline preload="metadata"></video>
+        </div>
+
+        <!-- Collapsible Log Console -->
+        <pre class="stage-log hidden" id="stage-log-box"></pre>
+
+        <!-- Compact Recent Activity Strip -->
+        <div class="recent-strip">
+          <div class="recent-head">
+            <span class="recent-title">最近任务动态</span>
+            <button type="button" class="link-btn" id="btn-open-queue-from-stage">打开全部队列 →</button>
+          </div>
+          <div class="recent-list" id="recent-jobs-list">
+            <div class="recent-empty">提交任务后，此处实时呈现最新处理进度与成品直链</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ══════════════ VIEW 2: Asset Library ══════════════ -->
+  <div id="view-assets" class="view-shell view-assets">
+    <!-- Top Compact Toolbar -->
+    <div class="assets-toolbar panel">
+      <div class="segmented" id="asset-cat-tabs" role="tablist">
+        <button type="button" class="seg-btn active" data-cat="outputs">🎬 生成产物 <span class="seg-count" id="cnt-outputs">0</span></button>
+        <button type="button" class="seg-btn" data-cat="inputs">🎞️ 上传素材 <span class="seg-count" id="cnt-inputs">0</span></button>
+        <button type="button" class="seg-btn" data-cat="heads">👤 AI 人物库 <span class="seg-count" id="cnt-heads">0</span></button>
+      </div>
+
+      <div class="toolbar-controls">
+        <select id="asset-folder-filter" class="select-input select-sm" aria-label="筛选文件夹">
+          <option value="all">全部文件夹</option>
+        </select>
+
+        <div class="search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="asset-search" placeholder="搜索文件名..." />
+        </div>
+
+        <button type="button" class="btn-subtle btn-sm" id="btn-asset-new-folder">+ 新建文件夹</button>
+        <button type="button" class="icon-btn" id="btn-asset-refresh" title="刷新资产库">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      </div>
+
+      <div class="toolbar-stat tabular" id="asset-stat-text">共 0 项 · 0 MB</div>
+    </div>
+
+    <!-- Contextual Batch Selection Bar -->
+    <div class="batch-bar hidden" id="asset-batch-bar">
+      <div class="batch-bar-left">
+        <span class="batch-count">已选中 <strong id="asset-selected-count">0</strong> 项</span>
+        <button type="button" class="link-btn" id="btn-asset-select-all">全选当前</button>
+        <button type="button" class="link-btn text-muted" id="btn-asset-clear-sel">取消选择</button>
+      </div>
+      <div class="batch-bar-right">
+        <select id="asset-batch-move-dest" class="select-input select-sm"></select>
+        <button type="button" class="btn-subtle btn-sm" id="btn-asset-batch-move">📁 移动到</button>
+        <button type="button" class="btn-ghost-danger btn-sm" id="btn-asset-batch-delete">🗑️ 删除选中</button>
+      </div>
+    </div>
+
+    <!-- Gallery + Inspector Split -->
+    <div class="assets-body">
+      <div class="asset-grid-wrap panel" id="asset-grid-wrap">
+        <div class="asset-grid" id="asset-grid"></div>
+        <div class="assets-empty hidden" id="assets-empty">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <p>当前目录下暂无文件</p>
+        </div>
+      </div>
+
+      <aside class="panel asset-inspector" id="asset-inspector">
+        <div class="inspector-head">
+          <h3 class="panel-title">详情与预览</h3>
+          <span class="badge badge-neutral hidden" id="insp-ext-badge">MP4</span>
+        </div>
+
+        <div class="inspector-preview" id="insp-preview">
+          <div class="insp-placeholder" id="insp-placeholder">选择左侧卡片以预览视频或图片</div>
+          <img id="insp-img" class="insp-media hidden" alt="资产预览" />
+          <video id="insp-video" class="insp-media hidden" controls playsinline preload="metadata"></video>
+        </div>
+
+        <div class="inspector-meta hidden" id="insp-meta">
+          <div class="insp-name" id="insp-name">-</div>
+          <div class="insp-grid">
+            <div><span class="meta-k">所在目录</span><span class="meta-v" id="insp-folder">.</span></div>
+            <div><span class="meta-k">文件大小</span><span class="meta-v tabular" id="insp-size">-</span></div>
+            <div><span class="meta-k">修改时间</span><span class="meta-v tabular" id="insp-mtime">-</span></div>
+            <div><span class="meta-k">相对路径</span><span class="meta-v truncate" id="insp-rel">-</span></div>
+          </div>
+
+          <div class="insp-actions">
+            <button type="button" class="btn-primary w-full" id="btn-insp-load">⚡ 载入到工作台</button>
+            <div class="insp-sub-actions">
+              <a class="btn-subtle btn-sm" id="btn-insp-download" href="#" download>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>下载</span>
+              </a>
+              <button type="button" class="btn-subtle btn-sm" id="btn-insp-rename">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                <span>重命名</span>
+              </button>
+              <button type="button" class="btn-subtle btn-sm" id="btn-insp-move">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span>移动</span>
+              </button>
+              <button type="button" class="btn-ghost-danger btn-sm" id="btn-insp-delete">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                <span>删除</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ══════════════ Clean Lightweight Modal ══════════════ -->
+  <div class="modal-backdrop hidden" id="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="modal-title">操作</h3>
+        <button type="button" class="icon-btn" id="modal-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn-ghost btn-sm" id="modal-cancel">取消</button>
+        <button type="button" class="btn-primary btn-sm" id="modal-confirm">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ Bottom-Right Restrained Toast Stack ══════════════ -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
