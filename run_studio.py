@@ -470,6 +470,10 @@ class StudioContext:
         self._thumb_lock = threading.Lock()
         self._thumb_cache: Dict[Tuple[str, float], bytes] = {}
 
+        # Ephemeral zip downloads for asset library batch export (stored in /tmp staging)
+        self._dl_lock = threading.Lock()
+        self._temp_downloads: Dict[str, Tuple[str, str, float]] = {}
+
         # Queue state
         self._q_lock = threading.Lock()
         self._q_event = threading.Event()
@@ -523,11 +527,64 @@ class StudioContext:
                     folders.append(rel)
         return folders
 
+    def _head_lookup(self) -> Tuple[Dict[str, Tuple[str, Optional[str]]], List[Tuple[str, str]]]:
+        """Return (lower_stem -> (canonical_stem, thumb_url), sorted_by_len_desc [(lower_stem, canonical_stem)])."""
+        by_lower: Dict[str, Tuple[str, Optional[str]]] = {}
+        if os.path.isdir(self.heads_dir):
+            for root, dirs, files in os.walk(self.heads_dir):
+                dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "temp")
+                for fname in sorted(files):
+                    if fname.startswith("."):
+                        continue
+                    ext = Path(fname).suffix.lower()
+                    if ext not in IMAGE_EXTS:
+                        continue
+                    stem = Path(fname).stem
+                    rel_p = os.path.relpath(os.path.join(root, fname), self.heads_dir).replace("\\", "/")
+                    low = stem.lower()
+                    if low not in by_lower:
+                        by_lower[low] = (stem, build_file_url("heads", rel_p, thumb=True))
+        sorted_stems = sorted(((k, v[0]) for k, v in by_lower.items()), key=lambda x: len(x[0]), reverse=True)
+        return by_lower, sorted_stems
+
+    def _infer_source_head(
+        self,
+        rel_dir: str,
+        fname: str,
+        by_lower: Dict[str, Tuple[str, Optional[str]]],
+        sorted_stems: List[Tuple[str, str]],
+    ) -> Tuple[str, int]:
+        # 1) First-level subfolder matches a known head stem (scheme 2 directory layout)
+        if rel_dir and rel_dir != ".":
+            top_dir = rel_dir.split("/")[0]
+            if top_dir.lower() in by_lower:
+                return by_lower[top_dir.lower()][0], 1
+
+        # 2) Longest prefix match against known heads/ stems (covers legacy outputs)
+        low_name = fname.lower()
+        for low_stem, canon in sorted_stems:
+            if low_name.startswith(low_stem + "_"):
+                rest = low_name[len(low_stem) + 1:]
+                m_avg = re.match(r"avg(\d+)_", rest)
+                cnt = int(m_avg.group(1)) if m_avg else 1
+                return canon, cnt
+
+        # 3) Fallback: explicit _avgN_ pattern even if head was later deleted
+        m_legacy_avg = re.match(r"^(.+?)_avg(\d+)_", fname)
+        if m_legacy_avg:
+            return m_legacy_avg.group(1), int(m_legacy_avg.group(2))
+
+        return "", 0
+
     def scan_assets(self, category: str, folder: str = "all", query: str = "") -> List[Dict]:
         base = self.category_dirs.get(category)
         if not base or not os.path.isdir(base):
             return []
         q_low = (query or "").strip().lower()
+        is_outputs = category == "outputs"
+        meta_map: Dict[str, Tuple[str, int]] = self.asset_db.get_source_meta_map("outputs") if is_outputs else {}
+        head_by_lower, head_sorted = self._head_lookup() if is_outputs else ({}, [])
+
         items: List[Dict] = []
         for root, dirs, files in os.walk(base):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "temp")
@@ -540,14 +597,25 @@ class StudioContext:
                 ext = Path(fname).suffix.lower()
                 if ext not in ASSET_EXTS:
                     continue
-                if q_low and q_low not in fname.lower() and q_low not in rel_dir.lower():
-                    continue
                 full_p = os.path.join(root, fname)
                 try:
                     st = os.stat(full_p)
                 except OSError:
                     continue
                 rel_p = os.path.relpath(full_p, base).replace("\\", "/")
+                source_head = ""
+                source_count = 0
+                source_head_thumb = None
+                if is_outputs:
+                    if rel_p in meta_map:
+                        source_head, source_count = meta_map[rel_p]
+                    else:
+                        source_head, source_count = self._infer_source_head(rel_dir, fname, head_by_lower, head_sorted)
+                    if source_head and source_head.lower() in head_by_lower:
+                        source_head_thumb = head_by_lower[source_head.lower()][1]
+
+                if q_low and q_low not in fname.lower() and q_low not in rel_dir.lower() and q_low not in source_head.lower():
+                    continue
                 kind = classify_ext(ext)
                 items.append({
                     "category": category,
@@ -563,6 +631,9 @@ class StudioContext:
                     "url": build_file_url(category, rel_p),
                     "thumb_url": build_file_url(category, rel_p, thumb=True) if kind == "image" else None,
                     "download_url": build_file_url(category, rel_p, download=True),
+                    "source_head": source_head,
+                    "source_count": source_count,
+                    "source_head_thumb": source_head_thumb,
                 })
         items.sort(key=lambda x: x["mtime"], reverse=True)
         return items
@@ -854,6 +925,74 @@ class StudioContext:
                 deleted += 1
         return deleted
 
+    def pack_assets_zip(self, category: str, rel_paths: List[str]) -> Dict:
+        base = self.category_dirs.get(category)
+        if not base:
+            raise ValueError("无效的资产分类")
+        resolved: List[Tuple[str, str]] = []
+        for rel in rel_paths or []:
+            fp = self.resolve_asset_path(category, rel)
+            if fp and os.path.isfile(fp):
+                norm_rel = os.path.relpath(fp, base).replace("\\", "/")
+                resolved.append((fp, norm_rel))
+        if not resolved:
+            raise ValueError("请先选择要下载的文件")
+
+        if len(resolved) == 1:
+            fp, norm_rel = resolved[0]
+            return {
+                "ok": True,
+                "single": True,
+                "count": 1,
+                "name": os.path.basename(fp),
+                "download_url": build_file_url(category, norm_rel, download=True),
+            }
+
+        # Prune expired temp zips (>30 min)
+        now = time.time()
+        with self._dl_lock:
+            expired = [k for k, v in self._temp_downloads.items() if now - v[2] > 1800]
+            for k in expired:
+                old_fp = self._temp_downloads.pop(k)[0]
+                try:
+                    if os.path.exists(old_fp):
+                        os.remove(old_fp)
+                except OSError:
+                    pass
+
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        zip_name = f"roop_{category}_{len(resolved)}files_{ts}.zip"
+        token = hashlib.sha256(f"{zip_name}:{now}:{os.getpid()}".encode()).hexdigest()[:16]
+        zip_path = os.path.join(self.staging_root, f"dl_{token}_{zip_name}")
+
+        used_arcnames = set()
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
+            for fp, norm_rel in resolved:
+                arc = norm_rel
+                if arc in used_arcnames:
+                    stem, ext = os.path.splitext(arc)
+                    arc = f"{stem}_{len(used_arcnames)}{ext}"
+                used_arcnames.add(arc)
+                zf.write(fp, arcname=arc)
+
+        with self._dl_lock:
+            self._temp_downloads[token] = (zip_path, zip_name, now)
+
+        return {
+            "ok": True,
+            "single": False,
+            "count": len(resolved),
+            "name": zip_name,
+            "download_url": f"/api/temp-download/{token}",
+        }
+
+    def get_temp_download(self, token: str) -> Optional[Tuple[str, str]]:
+        with self._dl_lock:
+            entry = self._temp_downloads.get(token)
+        if not entry or not os.path.isfile(entry[0]):
+            return None
+        return entry[0], entry[1]
+
     def save_head_copy(self, category: str, rel_path: str, character_name: str) -> Dict:
         src = self.resolve_asset_path(category, rel_path)
         if not src or not os.path.isfile(src):
@@ -923,11 +1062,20 @@ class StudioContext:
         threads = max(1, min(24, int(payload.get("threads", self.default_threads))))
 
         self.ensure_worker()
-        out_dir = self.resolve_output_dir(output_folder)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        head_base = Path(source_paths[0]).stem
+        head_base = sanitize_name(Path(source_paths[0]).stem, fallback="head")
         head_stem = head_base + (f"_avg{len(source_paths)}" if len(source_paths) > 1 else "")
         head_label = f"{head_base} · 平均{len(source_paths)}图" if len(source_paths) > 1 else head_base
+
+        # Scheme 2: organize outputs under outputs/<head_base>/ by default
+        raw_out_folder = (output_folder or ".").strip().strip("/\\")
+        if not raw_out_folder or raw_out_folder == ".":
+            effective_out_folder = head_base
+        elif raw_out_folder.lower() == head_base.lower() or raw_out_folder.lower().startswith(head_base.lower() + "/"):
+            effective_out_folder = raw_out_folder
+        else:
+            effective_out_folder = f"{head_base}/{raw_out_folder}"
+        out_dir = self.resolve_output_dir(effective_out_folder)
 
         added_ids: List[str] = []
         with self._q_lock:
@@ -979,6 +1127,8 @@ class StudioContext:
                     "id": job_id,
                     "filename": mname,
                     "kind": kind,
+                    "head_base": head_base,
+                    "head_count": len(source_paths),
                     "head_label": head_label,
                     "status": "pending",
                     "progress": "排队等待中",
@@ -1056,7 +1206,13 @@ class StudioContext:
                             job["output_url"] = build_file_url("outputs", rel_out)
                             job["download_url"] = build_file_url("outputs", rel_out, download=True)
                         try:
-                            self.asset_db.register_file(job["output_fp"], "outputs", self.outputs_dir)
+                            self.asset_db.register_file(
+                                job["output_fp"],
+                                "outputs",
+                                self.outputs_dir,
+                                source_head=job.get("head_base") or "",
+                                source_count=job.get("head_count") or 1,
+                            )
                         except Exception:
                             pass
                     else:
@@ -1399,6 +1555,22 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._serve_file_stream(full, cache_control="no-cache", head_only=head_only)
             return
 
+        # Ephemeral batch zip downloads (from /tmp staging)
+        if path.startswith("/api/temp-download/"):
+            token = path[len("/api/temp-download/"):].strip("/")
+            found = self.ctx.get_temp_download(token)
+            if not found:
+                self._send_error_json("临时下载包已过期或不存在，请重新打包", status=404)
+                return
+            zip_fp, _zip_name = found
+            self._serve_file_stream(
+                zip_fp,
+                download=True,
+                cache_control="no-store",
+                head_only=head_only,
+            )
+            return
+
         # Media & download stream with HTTP Range support
         if path.startswith("/api/files/"):
             rest = path[len("/api/files/"):]
@@ -1600,6 +1772,14 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     rel_paths=list(body.get("rel_paths") or []),
                 )
                 self._send_json({"ok": True, "deleted": deleted})
+                return
+
+            if path == "/api/assets/pack-zip":
+                res = self.ctx.pack_assets_zip(
+                    category=str(body.get("category") or "outputs"),
+                    rel_paths=list(body.get("rel_paths") or []),
+                )
+                self._send_json(res)
                 return
 
             self._send_error_json("接口不存在", status=404)

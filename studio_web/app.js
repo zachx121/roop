@@ -39,6 +39,8 @@
       selectedRels: new Set(),
       activeRel: null,
       loadedOnce: false,
+      groupByHead: true,
+      collapsedHeads: new Set(),
     },
 
     // Drag reorder state
@@ -400,7 +402,7 @@
     const prev = selected ?? sel.value ?? '.';
     const folders = state.outputFolders.length ? state.outputFolders : ['.'];
     sel.innerHTML = folders
-      .map((f) => `<option value="${escHtml(f)}">${f === '.' ? '. (outputs 根目录)' : escHtml(f)}</option>`)
+      .map((f) => `<option value="${escHtml(f)}">${f === '.' ? '. (默认按人物建目录 outputs/<人物名>/)' : escHtml(f)}</option>`)
       .join('');
     sel.value = folders.includes(prev) ? prev : '.';
   }
@@ -927,42 +929,107 @@
       a.activeRel = (firstMedia || a.items[0]).rel_path;
     }
 
-    grid.innerHTML = a.items
-      .map((it) => {
-        const isActive = it.rel_path === a.activeRel;
-        const isChecked = a.selectedRels.has(it.rel_path);
-        let mediaHtml = '';
-        if (it.kind === 'image') {
-          mediaHtml = `<img loading="lazy" src="${escHtml(it.thumb_url || it.url)}" alt="${escHtml(it.name)}" />`;
-        } else if (it.kind === 'video') {
-          mediaHtml = `
-            <video preload="metadata" muted playsinline src="${escHtml(it.url)}#t=0.1"></video>
-            <span class="play-badge" aria-hidden="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-            </span>
-          `;
-        } else {
-          mediaHtml = '<span style="color:#94a3b8;font-weight:700;font-size:13px;">ZIP</span>';
-        }
+    const grpToggle = $('#btn-asset-group-toggle');
+    if (grpToggle) {
+      grpToggle.classList.toggle('hidden', a.category !== 'outputs');
+      grpToggle.classList.toggle('active', !!a.groupByHead);
+    }
 
-        return `
-          <div class="asset-card ${isActive ? 'active' : ''}" data-asset-rel="${escHtml(it.rel_path)}">
-            <div class="asset-thumb">
-              <input type="checkbox" class="asset-check" data-check-rel="${escHtml(it.rel_path)}" ${isChecked ? 'checked' : ''} aria-label="选择 ${escHtml(it.name)}" />
-              <span class="asset-ext">${escHtml(it.ext || 'FILE')}</span>
-              ${mediaHtml}
-            </div>
-            <div class="asset-info">
-              <div class="asset-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
-              <div class="asset-meta">
-                <span class="truncate">${it.folder === '.' ? '根目录' : escHtml(it.folder)}</span>
-                <span class="tabular">${formatBytes(it.size_bytes)}</span>
-              </div>
+    const renderAssetCard = (it) => {
+      const isActive = it.rel_path === a.activeRel;
+      const isChecked = a.selectedRels.has(it.rel_path);
+      let mediaHtml = '';
+      if (it.kind === 'image') {
+        mediaHtml = `<img loading="lazy" src="${escHtml(it.thumb_url || it.url)}" alt="${escHtml(it.name)}" />`;
+      } else if (it.kind === 'video') {
+        mediaHtml = `
+          <video preload="metadata" muted playsinline src="${escHtml(it.url)}#t=0.1"></video>
+          <span class="play-badge" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </span>
+        `;
+      } else {
+        mediaHtml = '<span style="color:#94a3b8;font-weight:700;font-size:13px;">ZIP</span>';
+      }
+
+      return `
+        <div class="asset-card ${isActive ? 'active' : ''}" data-asset-rel="${escHtml(it.rel_path)}">
+          <div class="asset-thumb">
+            <input type="checkbox" class="asset-check" data-check-rel="${escHtml(it.rel_path)}" ${isChecked ? 'checked' : ''} aria-label="选择 ${escHtml(it.name)}" />
+            <span class="asset-ext">${escHtml(it.ext || 'FILE')}</span>
+            ${mediaHtml}
+          </div>
+          <div class="asset-info">
+            <div class="asset-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+            <div class="asset-meta">
+              <span class="truncate">${it.folder === '.' ? '根目录' : escHtml(it.folder)}</span>
+              <span class="tabular">${formatBytes(it.size_bytes)}</span>
             </div>
           </div>
+        </div>
+      `;
+    };
+
+    if (a.category === 'outputs' && a.groupByHead) {
+      grid.classList.add('grouped');
+      const groupsMap = new Map();
+      for (const it of a.items) {
+        const key = (it.source_head || '').trim() || '__unassigned__';
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, {
+            key,
+            label: key === '__unassigned__' ? '其他 / 未标记人物' : key,
+            thumb: it.source_head_thumb || null,
+            items: [],
+            bytes: 0,
+            latestMtime: 0,
+          });
+        }
+        const g = groupsMap.get(key);
+        g.items.push(it);
+        g.bytes += Number(it.size_bytes || 0);
+        if ((it.mtime || 0) > g.latestMtime) g.latestMtime = it.mtime || 0;
+        if (!g.thumb && it.source_head_thumb) g.thumb = it.source_head_thumb;
+      }
+
+      const groups = Array.from(groupsMap.values()).sort((x, y) => {
+        if (x.key === '__unassigned__') return 1;
+        if (y.key === '__unassigned__') return -1;
+        return y.latestMtime - x.latestMtime;
+      });
+
+      grid.innerHTML = groups.map((g) => {
+        const isCollapsed = a.collapsedHeads.has(g.key);
+        const allSelected = g.items.length > 0 && g.items.every((it) => a.selectedRels.has(it.rel_path));
+        const avatarHtml = g.thumb
+          ? `<img class="asset-group-avatar" src="${escHtml(g.thumb)}" alt="${escHtml(g.label)}" />`
+          : `<span class="asset-group-avatar-fallback">${escHtml(g.key === '__unassigned__' ? '?' : g.label.slice(0, 1).toUpperCase())}</span>`;
+        return `
+          <section class="asset-group ${isCollapsed ? 'collapsed' : ''}" data-head-group="${escHtml(g.key)}">
+            <div class="asset-group-head" data-toggle-head-group="${escHtml(g.key)}">
+              <div class="asset-group-left">
+                <span class="asset-group-caret" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </span>
+                ${avatarHtml}
+                <span class="asset-group-title" title="${escHtml(g.label)}">${escHtml(g.label)}</span>
+                <span class="badge badge-neutral tabular">${g.items.length} 项</span>
+                <span class="asset-group-stat tabular">${formatBytes(g.bytes)}</span>
+              </div>
+              <div class="asset-group-actions">
+                <button type="button" class="link-btn" data-select-head-group="${escHtml(g.key)}">${allSelected ? '取消全选' : '全选本组'}</button>
+              </div>
+            </div>
+            <div class="asset-group-body">
+              ${g.items.map(renderAssetCard).join('')}
+            </div>
+          </section>
         `;
-      })
-      .join('');
+      }).join('');
+    } else {
+      grid.classList.remove('grouped');
+      grid.innerHTML = a.items.map(renderAssetCard).join('');
+    }
 
     renderAssetInspector();
   }
@@ -1012,6 +1079,16 @@
     }
 
     $('#insp-name').textContent = item.name;
+    const srcHeadEl = $('#insp-source-head');
+    if (srcHeadEl) {
+      if (item.source_head) {
+        srcHeadEl.textContent = item.source_count > 1
+          ? `${item.source_head} (平均${item.source_count}图)`
+          : item.source_head;
+      } else {
+        srcHeadEl.textContent = '-';
+      }
+    }
     $('#insp-folder').textContent = item.folder === '.' ? '根目录' : item.folder;
     $('#insp-size').textContent = formatBytes(item.size_bytes);
     $('#insp-mtime').textContent = item.mtime_str;
@@ -1664,7 +1741,40 @@
       });
     });
 
+    $('#btn-asset-group-toggle')?.addEventListener('click', () => {
+      state.assets.groupByHead = !state.assets.groupByHead;
+      renderAssets();
+    });
+
     $('#asset-grid').addEventListener('click', (e) => {
+      const selGrpBtn = e.target.closest('[data-select-head-group]');
+      if (selGrpBtn) {
+        e.stopPropagation();
+        const key = selGrpBtn.dataset.selectHeadGroup;
+        const grpItems = state.assets.items.filter(
+          (it) => ((it.source_head || '').trim() || '__unassigned__') === key
+        );
+        const allSel = grpItems.length > 0 && grpItems.every((it) => state.assets.selectedRels.has(it.rel_path));
+        for (const it of grpItems) {
+          if (allSel) state.assets.selectedRels.delete(it.rel_path);
+          else state.assets.selectedRels.add(it.rel_path);
+        }
+        renderAssets();
+        return;
+      }
+      const toggleGrp = e.target.closest('[data-toggle-head-group]');
+      if (toggleGrp) {
+        const key = toggleGrp.dataset.toggleHeadGroup;
+        const sec = toggleGrp.closest('.asset-group');
+        if (state.assets.collapsedHeads.has(key)) {
+          state.assets.collapsedHeads.delete(key);
+          sec?.classList.remove('collapsed');
+        } else {
+          state.assets.collapsedHeads.add(key);
+          sec?.classList.add('collapsed');
+        }
+        return;
+      }
       const chk = e.target.closest('.asset-check');
       if (chk) {
         e.stopPropagation();
@@ -1680,6 +1790,34 @@
         state.assets.activeRel = card.dataset.assetRel;
         $$('#asset-grid .asset-card').forEach((c) => c.classList.toggle('active', c === card));
         renderAssetInspector();
+      }
+    });
+
+    $('#btn-asset-batch-download')?.addEventListener('click', async () => {
+      const rels = Array.from(state.assets.selectedRels);
+      if (!rels.length) return;
+      const btn = $('#btn-asset-batch-download');
+      btn.disabled = true;
+      try {
+        const res = await apiJson('/api/assets/pack-zip', {
+          method: 'POST',
+          body: JSON.stringify({ category: state.assets.category, rel_paths: rels }),
+        });
+        const a = document.createElement('a');
+        a.href = res.download_url;
+        a.download = res.name || '';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast(
+          res.single ? `开始下载：${res.name}` : `已打包 ${res.count} 个文件，开始下载 ${res.name}`,
+          'success',
+          '批量下载'
+        );
+      } catch (err) {
+        showToast(err.message, 'error', '下载失败');
+      } finally {
+        btn.disabled = false;
       }
     });
 

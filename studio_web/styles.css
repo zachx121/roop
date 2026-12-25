@@ -1605,6 +1605,126 @@ html, body {
   gap: 12px;
 }
 
+.asset-grid.grouped {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.btn-group-toggle.active {
+  background: var(--indigo-soft);
+  border-color: var(--indigo-border);
+  color: var(--indigo);
+}
+
+.asset-group {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.asset-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s;
+}
+
+.asset-group-head:hover {
+  background: #eef2f7;
+}
+
+.asset-group.collapsed .asset-group-head {
+  border-bottom-color: transparent;
+}
+
+.asset-group-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.asset-group-caret {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-sec);
+  transition: transform 0.14s ease;
+  flex-shrink: 0;
+}
+
+.asset-group.collapsed .asset-group-caret {
+  transform: rotate(-90deg);
+}
+
+.asset-group-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid var(--border-strong);
+  background: #0f172a;
+  flex-shrink: 0;
+}
+
+.asset-group-avatar-fallback {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--indigo-soft);
+  color: var(--indigo);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.asset-group-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asset-group-stat {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.asset-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.asset-group-body {
+  padding: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 11px;
+}
+
+.asset-group.collapsed .asset-group-body {
+  display: none;
+}
+
 .asset-card {
   border: 1px solid var(--border);
   border-radius: 11px;

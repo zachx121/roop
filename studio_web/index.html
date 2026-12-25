@@ -393,6 +393,11 @@
       </div>
 
       <div class="toolbar-controls">
+        <button type="button" class="btn-subtle btn-sm btn-group-toggle active" id="btn-asset-group-toggle" title="按生成所用 AI 人物折叠分组">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>按人物分组</span>
+        </button>
+
         <select id="asset-folder-filter" class="select-input select-sm" aria-label="筛选文件夹">
           <option value="all">全部文件夹</option>
         </select>
@@ -419,9 +424,13 @@
         <button type="button" class="link-btn text-muted" id="btn-asset-clear-sel">取消选择</button>
       </div>
       <div class="batch-bar-right">
+        <button type="button" class="btn-emerald btn-sm" id="btn-asset-batch-download">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>批量下载</span>
+        </button>
         <select id="asset-batch-move-dest" class="select-input select-sm"></select>
-        <button type="button" class="btn-subtle btn-sm" id="btn-asset-batch-move">📁 移动到</button>
-        <button type="button" class="btn-ghost-danger btn-sm" id="btn-asset-batch-delete">🗑️ 删除选中</button>
+        <button type="button" class="btn-subtle btn-sm" id="btn-asset-batch-move">移动到</button>
+        <button type="button" class="btn-ghost-danger btn-sm" id="btn-asset-batch-delete">删除选中</button>
       </div>
     </div>
 
@@ -450,10 +459,11 @@
         <div class="inspector-meta hidden" id="insp-meta">
           <div class="insp-name" id="insp-name">-</div>
           <div class="insp-grid">
-            <div><span class="meta-k">所在目录</span><span class="meta-v" id="insp-folder">.</span></div>
+            <div><span class="meta-k">来源人物</span><span class="meta-v truncate" id="insp-source-head">-</span></div>
+            <div><span class="meta-k">所在目录</span><span class="meta-v truncate" id="insp-folder">.</span></div>
             <div><span class="meta-k">文件大小</span><span class="meta-v tabular" id="insp-size">-</span></div>
             <div><span class="meta-k">修改时间</span><span class="meta-v tabular" id="insp-mtime">-</span></div>
-            <div><span class="meta-k">相对路径</span><span class="meta-v truncate" id="insp-rel">-</span></div>
+            <div style="grid-column: 1 / -1;"><span class="meta-k">相对路径</span><span class="meta-v truncate" id="insp-rel">-</span></div>
           </div>
 
           <div class="insp-actions">

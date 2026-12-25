@@ -57,6 +57,12 @@ class AssetHashDB:
                 )
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_file_hashes_md5 ON file_hashes(md5)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_file_hashes_sha256 ON file_hashes(sha256)")
+                # Idempotent schema migration for source head lineage metadata
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(file_hashes)").fetchall()}
+                if "source_head" not in cols:
+                    conn.execute("ALTER TABLE file_hashes ADD COLUMN source_head TEXT NOT NULL DEFAULT ''")
+                if "source_count" not in cols:
+                    conn.execute("ALTER TABLE file_hashes ADD COLUMN source_count INTEGER NOT NULL DEFAULT 0")
                 conn.commit()
 
     def register_file(
@@ -66,6 +72,8 @@ class AssetHashDB:
         base_dir: str,
         md5: Optional[str] = None,
         sha256: Optional[str] = None,
+        source_head: Optional[str] = None,
+        source_count: Optional[int] = None,
     ) -> Optional[Dict]:
         abs_p = os.path.abspath(abs_path)
         if not os.path.isfile(abs_p):
@@ -76,31 +84,48 @@ class AssetHashDB:
             return None
 
         rel_p = os.path.relpath(abs_p, base_dir).replace("\\", "/")
+        with self._lock:
+            with self._connect() as conn:
+                existing_row = conn.execute(
+                    "SELECT md5, sha256, size_bytes, mtime, source_head, source_count FROM file_hashes WHERE abs_path = ?",
+                    (abs_p,),
+                ).fetchone()
+
+        final_source_head = (
+            source_head.strip()
+            if source_head is not None
+            else (existing_row[4] if existing_row else "")
+        )
+        final_source_count = (
+            int(source_count)
+            if source_count is not None
+            else (int(existing_row[5]) if existing_row else 0)
+        )
+
         if not md5 or not sha256:
-            with self._lock:
-                with self._connect() as conn:
-                    row = conn.execute(
-                        "SELECT md5, sha256, size_bytes, mtime FROM file_hashes WHERE abs_path = ?",
-                        (abs_p,),
-                    ).fetchone()
-            if row and row[2] == st.st_size and abs(row[3] - st.st_mtime) < 1e-3:
-                return {
-                    "abs_path": abs_p,
-                    "rel_path": rel_p,
-                    "category": category,
-                    "md5": row[0],
-                    "sha256": row[1],
-                    "size_bytes": st.st_size,
-                }
-            md5, sha256 = compute_file_hashes(abs_p)
+            if existing_row and existing_row[2] == st.st_size and abs(existing_row[3] - st.st_mtime) < 1e-3:
+                if source_head is None and source_count is None:
+                    return {
+                        "abs_path": abs_p,
+                        "rel_path": rel_p,
+                        "category": category,
+                        "md5": existing_row[0],
+                        "sha256": existing_row[1],
+                        "size_bytes": st.st_size,
+                        "source_head": final_source_head,
+                        "source_count": final_source_count,
+                    }
+                md5, sha256 = existing_row[0], existing_row[1]
+            else:
+                md5, sha256 = compute_file_hashes(abs_p)
 
         now = time.time()
         with self._lock:
             with self._connect() as conn:
                 conn.execute(
                     """
-                    INSERT INTO file_hashes (abs_path, category, rel_path, md5, sha256, size_bytes, mtime, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO file_hashes (abs_path, category, rel_path, md5, sha256, size_bytes, mtime, updated_at, source_head, source_count)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(abs_path) DO UPDATE SET
                         category=excluded.category,
                         rel_path=excluded.rel_path,
@@ -108,9 +133,11 @@ class AssetHashDB:
                         sha256=excluded.sha256,
                         size_bytes=excluded.size_bytes,
                         mtime=excluded.mtime,
-                        updated_at=excluded.updated_at
+                        updated_at=excluded.updated_at,
+                        source_head=CASE WHEN excluded.source_head != '' THEN excluded.source_head ELSE file_hashes.source_head END,
+                        source_count=CASE WHEN excluded.source_count > 0 THEN excluded.source_count ELSE file_hashes.source_count END
                     """,
-                    (abs_p, category, rel_p, md5, sha256, st.st_size, st.st_mtime, now),
+                    (abs_p, category, rel_p, md5, sha256, st.st_size, st.st_mtime, now, final_source_head, final_source_count),
                 )
                 conn.commit()
         return {
@@ -120,6 +147,8 @@ class AssetHashDB:
             "md5": md5,
             "sha256": sha256,
             "size_bytes": st.st_size,
+            "source_head": final_source_head,
+            "source_count": final_source_count,
         }
 
     def find_by_hash(
@@ -187,13 +216,34 @@ class AssetHashDB:
         with self._lock:
             with self._connect() as conn:
                 row = conn.execute(
-                    "SELECT md5, sha256 FROM file_hashes WHERE abs_path = ?",
+                    "SELECT md5, sha256, source_head, source_count FROM file_hashes WHERE abs_path = ?",
                     (old_p,),
                 ).fetchone()
                 conn.execute("DELETE FROM file_hashes WHERE abs_path = ?", (old_p,))
                 conn.commit()
-        md5, sha256 = (row[0], row[1]) if row else (None, None)
-        self.register_file(new_p, category, base_dir, md5=md5, sha256=sha256)
+        md5, sha256, source_head, source_count = (row[0], row[1], row[2], row[3]) if row else (None, None, None, None)
+        self.register_file(
+            new_p,
+            category,
+            base_dir,
+            md5=md5,
+            sha256=sha256,
+            source_head=source_head,
+            source_count=source_count,
+        )
+
+    def get_source_meta_map(self, category: str) -> Dict[str, Tuple[str, int]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT rel_path, source_head, source_count FROM file_hashes WHERE category = ?",
+                    (category,),
+                ).fetchall()
+        return {
+            r[0].replace("\\", "/"): (r[1] or "", int(r[2] or 0))
+            for r in rows
+            if r[1]
+        }
 
     def sync_directories(self, roots: Dict[str, str], allowed_exts: Iterable[str]) -> Dict[str, int]:
         """Incrementally index all files under roots and prune deleted entries."""
