@@ -19,12 +19,22 @@ import gradio as gr
 import onnxruntime
 import psutil
 
+from roop.asset_db import AssetHashDB, compute_file_hashes
+
 HEADS_DIR = os.path.abspath("heads")
 INPUTS_DIR = os.path.abspath("inputs")
 OUTPUTS_DIR = os.path.abspath("outputs")
 
 for _d in (HEADS_DIR, INPUTS_DIR, OUTPUTS_DIR):
     os.makedirs(_d, exist_ok=True)
+
+_DRIVE_CACHE_DIR = "/content/drive/MyDrive/roop_cache"
+ASSET_DB_PATH = (
+    os.path.join(_DRIVE_CACHE_DIR, "roop_assets.db")
+    if os.path.isdir(_DRIVE_CACHE_DIR)
+    else os.path.abspath("roop_assets.db")
+)
+ASSET_DB = AssetHashDB(ASSET_DB_PATH)
 
 CATEGORY_DIRS: Dict[str, str] = {
     "生成产物 (outputs)": OUTPUTS_DIR,
@@ -347,6 +357,40 @@ html, body, gradio-app, .gradio-container {
     height: 1px !important;
     opacity: 0 !important;
     pointer-events: none !important;
+}
+.instant-dropzone {
+    border: 2px dashed #818cf8;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #f5f7ff 0%, #f8fafc 100%);
+    padding: 18px 14px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+    margin-bottom: 8px;
+}
+.instant-dropzone:hover, .instant-dropzone.dz-over {
+    border-color: #4f46e5;
+    background: #eef2ff;
+}
+.dz-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #1e293b;
+}
+.dz-sub {
+    font-size: 0.77rem;
+    color: #64748b;
+    margin-top: 4px;
+}
+.dz-status {
+    margin-top: 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #4f46e5;
+    min-height: 18px;
+}
+.dz-status.hit {
+    color: #059669;
 }
 .telemetry-card {
     background: #ffffff;
@@ -795,13 +839,22 @@ def scan_assets(base_dir: str, folder_filter: str = "全部") -> List[Dict]:
 def archive_uploaded_input(src_path: str, subfolder: str = ".") -> Optional[str]:
     if not src_path or not os.path.isfile(src_path):
         return None
+    # Check SQLite MD5/SHA256 index first to avoid duplicate storage
+    try:
+        md5_val, sha256_val = compute_file_hashes(src_path)
+        existing = ASSET_DB.find_by_hash(md5=md5_val, categories=["inputs", "outputs", "heads"])
+        if existing and os.path.isfile(existing["abs_path"]):
+            return existing["abs_path"]
+    except Exception:
+        md5_val, sha256_val = None, None
+
     target_dir = INPUTS_DIR if subfolder in ("", ".", None) else os.path.join(INPUTS_DIR, sanitize_name(subfolder))
     os.makedirs(target_dir, exist_ok=True)
     fname = os.path.basename(src_path)
     dst = os.path.join(target_dir, fname)
     try:
-        src_size = os.path.getsize(src_path)
-        if os.path.isfile(dst) and os.path.getsize(dst) == src_size:
+        if os.path.abspath(src_path) == os.path.abspath(dst):
+            ASSET_DB.register_file(dst, "inputs", INPUTS_DIR, md5=md5_val, sha256=sha256_val)
             return dst
         if os.path.isfile(dst):
             stem = Path(fname).stem
@@ -809,6 +862,7 @@ def archive_uploaded_input(src_path: str, subfolder: str = ".") -> Optional[str]
             ts = datetime.now().strftime("%H%M%S")
             dst = os.path.join(target_dir, f"{stem}_{ts}{ext}")
         shutil.copy2(src_path, dst)
+        ASSET_DB.register_file(dst, "inputs", INPUTS_DIR, md5=md5_val, sha256=sha256_val)
         return dst
     except OSError:
         return None
@@ -1210,6 +1264,10 @@ class BatchQueueManager:
                         job["pct"] = 100.0
                         job["progress"] = os.path.relpath(job["output_fp"], OUTPUTS_DIR)
                         job["done_ok"] = True
+                        try:
+                            ASSET_DB.register_file(job["output_fp"], "outputs", OUTPUTS_DIR)
+                        except Exception:
+                            pass
                     else:
                         tail = (log_text.splitlines()[-1] if log_text else f"exit={code}")[:90]
                         job["status"] = "❌ 失败"
@@ -1505,40 +1563,185 @@ QUEUE_JS_HEAD = """
   if (window.__roopQueueBound) return;
   window.__roopQueueBound = true;
   let draggedJobId = null;
+  window.__openPopoverId = null;
+  let pendingHashResolve = null;
 
-  function togglePopover(targetId, otherId) {
-    const target = document.getElementById(targetId);
-    const other = document.getElementById(otherId);
-    if (!target) return;
-    const willOpen = !target.classList.contains('popover-open');
-    if (other) other.classList.remove('popover-open');
-    target.classList.toggle('popover-open', willOpen);
-  }
-
-  function dispatchQueueAction(payload) {
-    const box = document.querySelector('#queue_action_bridge textarea, #queue_action_bridge input');
-    const btn = document.querySelector('#queue_action_trigger');
-    if (!box || !btn) return;
+  function setInputVal(selector, val) {
+    const box = document.querySelector(selector);
+    if (!box) return false;
     const setter = Object.getOwnPropertyDescriptor(
       box.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
       'value'
     ).set;
-    setter.call(box, JSON.stringify({ ...payload, ts: Date.now() }));
+    setter.call(box, val);
     box.dispatchEvent(new Event('input', { bubbles: true }));
-    setTimeout(() => btn.click(), 30);
+    return true;
+  }
+
+  function applyPopoverState() {
+    const q = document.getElementById('queue_popover_wrap');
+    const t = document.getElementById('telemetry_popover_wrap');
+    if (q) q.classList.toggle('popover-open', window.__openPopoverId === 'queue_popover_wrap');
+    if (t) t.classList.toggle('popover-open', window.__openPopoverId === 'telemetry_popover_wrap');
+  }
+
+  function togglePopover(targetId) {
+    window.__openPopoverId = (window.__openPopoverId === targetId) ? null : targetId;
+    applyPopoverState();
+  }
+
+  // Guard popover-open class across Gradio 4s timer re-renders
+  const popObserver = new MutationObserver(() => {
+    if (window.__openPopoverId) applyPopoverState();
+  });
+  window.addEventListener('DOMContentLoaded', () => {
+    popObserver.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] });
+  });
+
+  function dispatchQueueAction(payload) {
+    const btn = document.querySelector('#queue_action_trigger');
+    if (!btn) return;
+    if (setInputVal('#queue_action_bridge textarea, #queue_action_bridge input', JSON.stringify({ ...payload, ts: Date.now() }))) {
+      setTimeout(() => btn.click(), 20);
+    }
+  }
+
+  // Browser-side hardware-accelerated SHA-256 instant upload check
+  async function sha256Hex(file) {
+    if (!window.crypto || !window.crypto.subtle || file.size > 500 * 1024 * 1024) return '';
+    const buf = await file.arrayBuffer();
+    const hashBuf = await window.crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function checkHashesRemote(items) {
+    return new Promise((resolve) => {
+      const reqId = 'h_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      const resBox = document.querySelector('#hash_check_res textarea, #hash_check_res input');
+      const btn = document.querySelector('#hash_check_btn');
+      if (!resBox || !btn) return resolve(null);
+
+      let done = false;
+      const poll = setInterval(() => {
+        try {
+          const parsed = JSON.parse(resBox.value || '{}');
+          if (parsed.req_id === reqId) {
+            done = true;
+            clearInterval(poll);
+            resolve(parsed.results || []);
+          }
+        } catch (_) {}
+      }, 60);
+      setTimeout(() => {
+        if (!done) { clearInterval(poll); resolve(null); }
+      }, 10000);
+
+      setInputVal('#hash_check_req textarea, #hash_check_req input', JSON.stringify({ req_id: reqId, items }));
+      setTimeout(() => btn.click(), 20);
+    });
+  }
+
+  async function uploadSingleFileToGradio(file) {
+    const fd = new FormData();
+    fd.append('files', file, file.name);
+    const resp = await fetch('/gradio_api/upload', { method: 'POST', body: fd });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const paths = await resp.json();
+    return Array.isArray(paths) && paths.length ? paths[0] : null;
+  }
+
+  async function handleInstantFiles(fileList, mode, dzEl) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const statusEl = dzEl ? dzEl.querySelector('.dz-status') : null;
+    const setStatus = (txt, isHit) => {
+      if (!statusEl) return;
+      statusEl.textContent = txt;
+      statusEl.classList.toggle('hit', !!isHit);
+    };
+
+    try {
+      setStatus(`🔍 正在本地校验 ${files.length} 个文件的指纹 (SHA-256)...`, false);
+      const metas = [];
+      for (const f of files) {
+        const h = await sha256Hex(f);
+        metas.push({ name: f.name, size: f.size, sha256: h });
+      }
+
+      const checkRes = await checkHashesRemote(metas);
+      const finalPaths = [];
+      let hitCount = 0;
+      let savedBytes = 0;
+      let uploadCount = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const r = checkRes && checkRes[i];
+        if (r && r.hit && r.abs_path) {
+          hitCount++;
+          savedBytes += f.size;
+          finalPaths.push(r.abs_path);
+        } else {
+          uploadCount++;
+          setStatus(`⬆️ 正在上传新文件 (${uploadCount})：${f.name} (${(f.size / 1048576).toFixed(1)} MB)...`, false);
+          const upPath = await uploadSingleFileToGradio(f);
+          if (upPath) finalPaths.push(upPath);
+        }
+      }
+
+      if (!finalPaths.length) {
+        setStatus('❌ 没有可用文件', false);
+        return;
+      }
+
+      const savedMB = (savedBytes / 1048576).toFixed(1);
+      if (hitCount > 0 && uploadCount === 0) {
+        setStatus(`⚡ 秒传命中 ${hitCount} 个文件（直接复用云端已有文件，省去 ${savedMB} MB 上传）`, true);
+      } else if (hitCount > 0) {
+        setStatus(`⚡ 秒传 ${hitCount} 个（省 ${savedMB} MB）+ 新上传 ${uploadCount} 个`, true);
+      } else {
+        setStatus(`✅ 已上传 ${uploadCount} 个新文件并写入 MD5 索引`, false);
+      }
+
+      const commitBtn = document.querySelector('#instant_commit_btn');
+      if (commitBtn) {
+        setInputVal('#instant_commit_req textarea, #instant_commit_req input', JSON.stringify({
+          mode,
+          paths: finalPaths,
+          hit_count: hitCount,
+          saved_mb: savedMB,
+          ts: Date.now()
+        }));
+        setTimeout(() => commitBtn.click(), 25);
+      }
+    } catch (err) {
+      setStatus('❌ 上传校验失败: ' + err.message, false);
+    }
   }
 
   document.addEventListener('click', function(e) {
     if (e.target.closest('#btn_queue_pill')) {
       e.preventDefault();
       e.stopPropagation();
-      togglePopover('queue_popover_wrap', 'telemetry_popover_wrap');
+      togglePopover('queue_popover_wrap');
       return;
     }
     if (e.target.closest('#btn_monitor_pill')) {
       e.preventDefault();
       e.stopPropagation();
-      togglePopover('telemetry_popover_wrap', 'queue_popover_wrap');
+      togglePopover('telemetry_popover_wrap');
+      return;
+    }
+
+    const dz = e.target.closest('.instant-dropzone');
+    if (dz) {
+      const mode = dz.getAttribute('data-mode') || 'single';
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*,video/*';
+      inp.multiple = (mode === 'batch');
+      inp.onchange = () => handleInstantFiles(inp.files, mode, dz);
+      inp.click();
       return;
     }
 
@@ -1553,24 +1756,21 @@ QUEUE_JS_HEAD = """
       return;
     }
 
-    // Click outside popovers -> instant close
     if (!e.target.closest('#queue_popover_wrap') && !e.target.closest('#telemetry_popover_wrap')) {
-      const q = document.getElementById('queue_popover_wrap');
-      const t = document.getElementById('telemetry_popover_wrap');
-      if (q) q.classList.remove('popover-open');
-      if (t) t.classList.remove('popover-open');
+      if (window.__openPopoverId) {
+        window.__openPopoverId = null;
+        applyPopoverState();
+      }
     }
   }, true);
 
-  document.addEventListener('dragstart', function(e) {
-    const item = e.target.closest('.qd-item.pending[draggable="true"]');
-    if (!item) return;
-    draggedJobId = item.getAttribute('data-job-id');
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', draggedJobId);
-  });
-
   document.addEventListener('dragover', function(e) {
+    const dz = e.target.closest('.instant-dropzone');
+    if (dz) {
+      e.preventDefault();
+      dz.classList.add('dz-over');
+      return;
+    }
     const item = e.target.closest('.qd-item.pending[draggable="true"]');
     if (!item || !draggedJobId) return;
     e.preventDefault();
@@ -1578,11 +1778,20 @@ QUEUE_JS_HEAD = """
   });
 
   document.addEventListener('dragleave', function(e) {
+    const dz = e.target.closest('.instant-dropzone');
+    if (dz) dz.classList.remove('dz-over');
     const item = e.target.closest('.qd-item.pending[draggable="true"]');
     if (item) item.classList.remove('drag-over');
   });
 
   document.addEventListener('drop', function(e) {
+    const dz = e.target.closest('.instant-dropzone');
+    if (dz && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      e.preventDefault();
+      dz.classList.remove('dz-over');
+      handleInstantFiles(e.dataTransfer.files, dz.getAttribute('data-mode') || 'single', dz);
+      return;
+    }
     const item = e.target.closest('.qd-item.pending[draggable="true"]');
     if (!item || !draggedJobId) return;
     e.preventDefault();
@@ -1593,9 +1802,120 @@ QUEUE_JS_HEAD = """
     }
     draggedJobId = null;
   });
+
+  document.addEventListener('dragstart', function(e) {
+    const item = e.target.closest('.qd-item.pending[draggable="true"]');
+    if (!item) return;
+    draggedJobId = item.getAttribute('data-job-id');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', draggedJobId);
+  });
 })();
 </script>
 """
+
+
+def handle_hash_check_bridge(req_str: str) -> str:
+    try:
+        data = json.loads(req_str or "{}")
+    except Exception:
+        return json.dumps({"req_id": "", "results": []})
+    req_id = data.get("req_id", "")
+    items = data.get("items", []) or []
+    results = []
+    for it in items:
+        sha = (it.get("sha256") or "").strip().lower()
+        hit = ASSET_DB.find_by_hash(sha256=sha) if sha else None
+        if hit and os.path.isfile(hit["abs_path"]):
+            results.append({"hit": True, "abs_path": hit["abs_path"], "rel_path": hit["rel_path"]})
+        else:
+            results.append({"hit": False})
+    return json.dumps({"req_id": req_id, "results": results}, ensure_ascii=False)
+
+
+def handle_instant_commit(
+    req_str: str,
+    head_image_fp,
+    extra_head_files,
+    output_folder,
+    auto_archive_input,
+    use_enhancer,
+    skip_nonswap_frame,
+    use_many_faces,
+    keep_fps,
+    face_sim_dist,
+    threads,
+):
+    try:
+        data = json.loads(req_str or "{}")
+    except Exception:
+        data = {}
+    mode = data.get("mode", "single")
+    paths = [p for p in (data.get("paths") or []) if p and os.path.isfile(p)]
+    hit_count = int(data.get("hit_count", 0))
+    saved_mb = data.get("saved_mb", "0")
+
+    if not paths:
+        return (
+            gr.update(), gr.update(), gr.update(), gr.update(),
+            gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), gr.update(),
+        )
+
+    # Ensure newly uploaded files are archived & indexed in SQLite without duplicates
+    resolved_paths = []
+    for p in paths:
+        if auto_archive_input and not (
+            is_within_dir(p, INPUTS_DIR) or is_within_dir(p, OUTPUTS_DIR) or is_within_dir(p, HEADS_DIR)
+        ):
+            archived = archive_uploaded_input(p)
+            resolved_paths.append(archived or p)
+        else:
+            resolved_paths.append(p)
+
+    if mode == "single":
+        fp = resolved_paths[0]
+        in_vid, in_img, in_hint = preview_single_input(fp)
+        if hit_count > 0:
+            in_hint = f"⚡ **秒传命中**（省去 {saved_mb} MB 上传）· " + in_hint
+            gr.Info(f"⚡ 秒传命中！已复用云端已有文件（省去 {saved_mb} MB 上传）")
+        return (
+            fp, in_vid, in_img, in_hint,
+            gr.update(), gr.update(), gr.update(), render_topbar_html(), gr.update(), gr.update(),
+        )
+
+    # mode == "batch": directly enqueue into global FIFO queue
+    source_paths = collect_source_images(head_image_fp, extra_head_files)
+    if not source_paths:
+        gr.Warning("请先在左侧选择或上传 AI 人物头像，再向批量队列追加文件")
+        return (
+            gr.update(), gr.update(), gr.update(), gr.update(),
+            gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), gr.update(),
+        )
+
+    added, skipped, _ = BATCH_QUEUE.enqueue(
+        source_paths=source_paths,
+        media_paths=resolved_paths,
+        output_folder=output_folder,
+        auto_archive_input=auto_archive_input,
+        use_enhancer=use_enhancer,
+        skip_nonswap_frame=skip_nonswap_frame,
+        use_many_faces=use_many_faces,
+        keep_fps=keep_fps,
+        face_sim_dist=face_sim_dist,
+        threads=threads,
+        source_tab="批量(秒传)",
+    )
+    if added > 0:
+        prefix = f"⚡ 秒传 {hit_count} 个（省 {saved_mb} MB）· " if hit_count > 0 else ""
+        gr.Info(f"{prefix}已追加 {added} 个任务到全局队列")
+    summary, rows, done_files = BATCH_QUEUE.snapshot()
+    BATCH_QUEUE._last_done_files = list(done_files)
+    return (
+        gr.update(), gr.update(), gr.update(), gr.update(),
+        summary, rows, done_files, render_topbar_html(),
+        gr.update(value=BATCH_QUEUE.get_pill_label(False)),
+        BATCH_QUEUE.render_drawer_html(),
+    )
 
 
 def handle_queue_bridge_action(payload_str: str):
@@ -1775,6 +2095,7 @@ def save_head_to_library(head_image_fp, character_name):
     safe_name = sanitize_name(character_name or Path(head_image_fp).stem, fallback="character")
     dst = os.path.join(HEADS_DIR, f"{safe_name}{ext}")
     shutil.copy2(head_image_fp, dst)
+    ASSET_DB.register_file(dst, "heads", HEADS_DIR)
     gr.Info(f"已保存到人物库：{os.path.basename(dst)}")
     return gr.update(choices=list_head_choices(), value=dst), "", render_topbar_html()
 
@@ -2122,6 +2443,8 @@ def move_selected_assets(category: str, selected_rels: List[str], dest_folder: s
             stem, ext = os.path.splitext(os.path.basename(src))
             dst = os.path.join(dest_dir, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
         shutil.move(src, dst)
+        cat_key = "outputs" if base_dir == OUTPUTS_DIR else ("inputs" if base_dir == INPUTS_DIR else "heads")
+        ASSET_DB.move_file(src, dst, cat_key, base_dir)
         moved += 1
 
     gr.Info(f"已移动 {moved} 个文件到 '{dest_folder}'")
@@ -2149,6 +2472,8 @@ def rename_selected_asset(category: str, selected_rels: List[str], new_name: str
         gr.Warning(f"无法重命名（非法或同名文件已存在）：{cleaned}")
         return (*refresh_asset_view(category, current_filter), "")
     os.rename(src, dst)
+    cat_key = "outputs" if base_dir == OUTPUTS_DIR else ("inputs" if base_dir == INPUTS_DIR else "heads")
+    ASSET_DB.move_file(src, dst, cat_key, base_dir)
     gr.Info(f"已重命名为：{cleaned}")
     return (*refresh_asset_view(category, current_filter), "")
 
@@ -2163,6 +2488,7 @@ def delete_selected_assets(category: str, selected_rels: List[str], current_filt
         src = os.path.join(base_dir, rel)
         if is_within_dir(src, base_dir) and os.path.isfile(src):
             os.remove(src)
+            ASSET_DB.remove_file(src)
             deleted += 1
     gr.Info(f"已删除 {deleted} 个文件")
     return refresh_asset_view(category, current_filter)
@@ -2364,6 +2690,17 @@ def refresh_monitor_tick(tracked_single_id: Optional[str]):
 
 def build_demo():
     start_metrics_sampler()
+    threading.Thread(
+        target=lambda: print(
+            "[ASSET_DB] Sync complete:",
+            ASSET_DB.sync_directories(
+                {"heads": HEADS_DIR, "inputs": INPUTS_DIR, "outputs": OUTPUTS_DIR},
+                ASSET_EXTS,
+            ),
+            flush=True,
+        ),
+        daemon=True,
+    ).start()
     init_heads = list_head_choices()
     default_head_val = init_heads[0][1] if init_heads else None
 
@@ -2399,6 +2736,11 @@ def build_demo():
         )
         queue_action_bridge = gr.Textbox(elem_id="queue_action_bridge", elem_classes=["hidden-bridge"], show_label=False)
         queue_action_trigger = gr.Button("run", elem_id="queue_action_trigger", elem_classes=["hidden-bridge"])
+        hash_check_req = gr.Textbox(elem_id="hash_check_req", elem_classes=["hidden-bridge"], show_label=False)
+        hash_check_res = gr.Textbox(elem_id="hash_check_res", elem_classes=["hidden-bridge"], show_label=False)
+        hash_check_btn = gr.Button("chk", elem_id="hash_check_btn", elem_classes=["hidden-bridge"])
+        instant_commit_req = gr.Textbox(elem_id="instant_commit_req", elem_classes=["hidden-bridge"], show_label=False)
+        instant_commit_btn = gr.Button("cmt", elem_id="instant_commit_btn", elem_classes=["hidden-bridge"])
         metrics_timer = gr.Timer(value=4.0)
 
         with gr.Row(elem_classes=["workbench-row"]):
@@ -2476,6 +2818,15 @@ def build_demo():
                         with gr.Row(equal_height=True):
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
                                 gr.Markdown("上传目标图片或动作视频", elem_classes=["card-title"])
+                                gr.HTML(
+                                    """
+                                    <div class="instant-dropzone" data-mode="single">
+                                      <div class="dz-title">⚡ 秒传拖拽区：点击或拖入图片 / 视频</div>
+                                      <div class="dz-sub">本地先验指纹 (SQLite MD5/SHA256) · 已有文件 0 秒复用不重复上传</div>
+                                      <div class="dz-status"></div>
+                                    </div>
+                                    """
+                                )
                                 single_target_file = gr.File(
                                     show_label=False,
                                     file_count="single",
@@ -2499,6 +2850,15 @@ def build_demo():
                         with gr.Row(equal_height=False):
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
                                 gr.Markdown("上传目标图片或视频（支持运行中持续追加到队尾）", elem_classes=["card-title"])
+                                gr.HTML(
+                                    """
+                                    <div class="instant-dropzone" data-mode="batch">
+                                      <div class="dz-title">⚡ 秒传批量追加区：拖入多张图 / 多个视频直接入队</div>
+                                      <div class="dz-sub">已有文件 0 秒跳过上传直接进队列 · 新文件自动上传并写入 SQLite 索引</div>
+                                      <div class="dz-status"></div>
+                                    </div>
+                                    """
+                                )
                                 batch_videos_input = gr.File(
                                     show_label=False,
                                     file_count="multiple",
@@ -2600,6 +2960,39 @@ def build_demo():
             handle_queue_bridge_action,
             inputs=[queue_action_bridge],
             outputs=[btn_queue_pill, queue_drawer_html, queue_summary_md, queue_table, batch_files_output],
+        )
+        hash_check_btn.click(
+            handle_hash_check_bridge,
+            inputs=[hash_check_req],
+            outputs=[hash_check_res],
+        )
+        instant_commit_btn.click(
+            handle_instant_commit,
+            inputs=[
+                instant_commit_req,
+                head_image_fp,
+                extra_head_files,
+                output_folder_dropdown,
+                auto_archive_checkbox,
+                enhancer_checkbox,
+                skip_nonswap_checkbox,
+                use_many_faces,
+                keep_fps_checkbox,
+                face_sim_dist,
+                threads_slider,
+            ],
+            outputs=[
+                single_target_file,
+                single_input_video,
+                single_input_image,
+                single_input_hint,
+                queue_summary_md,
+                queue_table,
+                batch_files_output,
+                topbar_html,
+                btn_queue_pill,
+                queue_drawer_html,
+            ],
         )
         metrics_timer.tick(
             refresh_monitor_tick,
