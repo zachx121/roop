@@ -1,5 +1,7 @@
 import argparse
 from collections import deque
+import html as html_lib
+import json
 import os
 import re
 import shutil
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -122,6 +125,209 @@ html, body, gradio-app, .gradio-container {
 .monitor-pill-btn:hover {
     background: rgba(16, 185, 129, 0.32) !important;
     color: #ffffff !important;
+}
+.queue-pill-btn {
+    background: rgba(99, 102, 241, 0.24) !important;
+    color: #e0e7ff !important;
+    border: 1px solid rgba(129, 140, 248, 0.50) !important;
+    border-radius: 999px !important;
+    font-size: 0.78rem !important;
+    font-weight: 650 !important;
+    padding: 5px 13px !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    white-space: nowrap !important;
+    box-shadow: none !important;
+}
+.queue-pill-btn:hover {
+    background: rgba(99, 102, 241, 0.38) !important;
+    color: #ffffff !important;
+}
+.queue-drawer {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+    margin-bottom: 8px;
+    overflow: hidden;
+}
+.qd-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 16px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    gap: 10px;
+}
+.qd-title {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+.qd-sub {
+    font-size: 0.76rem;
+    color: #64748b;
+}
+.qd-list {
+    max-height: 380px;
+    overflow-y: auto;
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.qd-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    transition: border-color 0.15s, background 0.15s;
+}
+.qd-item.running {
+    border-color: #818cf8;
+    background: #f5f7ff;
+}
+.qd-item.pending {
+    cursor: grab;
+}
+.qd-item.pending:active {
+    cursor: grabbing;
+}
+.qd-item.drag-over {
+    border: 2px dashed #4f46e5 !important;
+    background: #eef2ff !important;
+}
+.qd-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+}
+.qd-handle {
+    color: #94a3b8;
+    font-size: 0.95rem;
+    user-select: none;
+    flex-shrink: 0;
+}
+.qd-info {
+    min-width: 0;
+    flex: 1;
+}
+.qd-name-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+.qd-id {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #4f46e5;
+    background: #eef2ff;
+    padding: 1px 6px;
+    border-radius: 5px;
+}
+.qd-filename {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #0f172a;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 380px;
+}
+.qd-meta {
+    font-size: 0.74rem;
+    color: #64748b;
+}
+.qd-prog-text {
+    font-size: 0.74rem;
+    color: #475569;
+    margin-top: 3px;
+}
+.qd-bar-bg {
+    height: 5px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 5px;
+}
+.qd-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #6366f1, #10b981);
+    transition: width 0.3s;
+}
+.qd-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.qd-btn {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none !important;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+.qd-btn:hover {
+    border-color: #6366f1;
+    color: #4f46e5;
+    background: #f8fafc;
+}
+.qd-btn.danger {
+    border-color: #fecaca;
+    color: #dc2626;
+    background: #fef2f2;
+}
+.qd-btn.danger:hover {
+    background: #fee2e2;
+}
+.qd-btn.download {
+    border-color: #10b981;
+    color: #ffffff !important;
+    background: #10b981;
+}
+.qd-btn.download:hover {
+    background: #059669;
+}
+.qd-footer {
+    padding: 9px 16px;
+    background: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+    font-size: 0.76rem;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.qd-empty {
+    text-align: center;
+    padding: 26px 12px;
+    color: #94a3b8;
+    font-size: 0.84rem;
+}
+.hidden-bridge {
+    position: fixed !important;
+    left: -9999px !important;
+    top: -9999px !important;
+    width: 1px !important;
+    height: 1px !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
 }
 .telemetry-card {
     background: #ffffff;
@@ -683,7 +889,7 @@ def build_roop_cmd(
     return cmd
 
 
-def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, str]:
+def run_roop(cmd, use_enhancer: bool = False, progress_cb=None, proc_cb=None) -> Tuple[int, str]:
     print("executing cmd:", " ".join(cmd), flush=True)
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
@@ -694,6 +900,8 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
         stderr=subprocess.STDOUT,
         env=env,
     )
+    if proc_cb:
+        proc_cb(proc)
 
     stage = "init"
     streaming_mode = False
@@ -802,6 +1010,8 @@ os.makedirs(QUEUE_STAGING_DIR, exist_ok=True)
 
 
 class BatchQueueManager:
+    RETENTION_SECONDS = 24 * 3600
+
     def __init__(self):
         self._lock = threading.Lock()
         self._event = threading.Event()
@@ -809,6 +1019,8 @@ class BatchQueueManager:
         self._seq = 0
         self._worker_started = False
         self._last_done_files: List[str] = []
+        self._active_proc: Optional[subprocess.Popen] = None
+        self._active_job_id: Optional[str] = None
 
     def ensure_worker(self):
         with self._lock:
@@ -837,7 +1049,8 @@ class BatchQueueManager:
         keep_fps: bool,
         face_sim_dist: float,
         threads: int,
-    ) -> Tuple[int, int]:
+        source_tab: str = "批量",
+    ) -> Tuple[int, int, List[str]]:
         self.ensure_worker()
         out_dir = resolve_output_dir(output_folder)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -847,6 +1060,7 @@ class BatchQueueManager:
 
         added = 0
         skipped = 0
+        added_ids: List[str] = []
         with self._lock:
             for mpath in media_paths:
                 if not mpath or not os.path.isfile(mpath):
@@ -903,9 +1117,11 @@ class BatchQueueManager:
                     "id": job_id,
                     "filename": mname,
                     "kind": kind,
+                    "source_tab": source_tab,
                     "head_label": head_label,
                     "status": "⏳ 排队中",
                     "progress": "等待执行",
+                    "pct": 0.0,
                     "elapsed": "-",
                     "output_fp": output_fp,
                     "stage_dir": job_stage_dir,
@@ -913,12 +1129,15 @@ class BatchQueueManager:
                     "use_enhancer": use_enhancer,
                     "cancelled": False,
                     "done_ok": False,
+                    "finished_at": None,
+                    "log_tail": "",
                 })
                 added += 1
+                added_ids.append(job_id)
 
         if added > 0:
             self._event.set()
-        return added, skipped
+        return added, skipped, added_ids
 
     def _next_pending_job(self) -> Optional[Dict]:
         with self._lock:
@@ -926,6 +1145,8 @@ class BatchQueueManager:
                 if job["status"] == "⏳ 排队中" and not job["cancelled"]:
                     job["status"] = "🚀 处理中"
                     job["progress"] = "准备启动..."
+                    job["pct"] = 2.0
+                    self._active_job_id = job["id"]
                     return job
         return None
 
@@ -941,16 +1162,33 @@ class BatchQueueManager:
 
             def _cb(frac: float, desc: str, j=job, start_t=t0):
                 with self._lock:
-                    j["progress"] = f"{frac * 100:.0f}% · {desc}"
-                    j["elapsed"] = f"{time.monotonic() - start_t:.0f}s"
+                    if not j["cancelled"]:
+                        j["pct"] = round(min(max(frac * 100.0, 0.0), 100.0), 1)
+                        j["progress"] = desc
+                        j["elapsed"] = f"{time.monotonic() - start_t:.0f}s"
+
+            def _on_proc(proc: subprocess.Popen):
+                with self._lock:
+                    self._active_proc = proc
 
             try:
-                code, log_text = run_roop(job["cmd"], use_enhancer=job["use_enhancer"], progress_cb=_cb)
+                code, log_text = run_roop(
+                    job["cmd"],
+                    use_enhancer=job["use_enhancer"],
+                    progress_cb=_cb,
+                    proc_cb=_on_proc,
+                )
                 elapsed_s = f"{time.monotonic() - t0:.1f}s"
                 with self._lock:
                     job["elapsed"] = elapsed_s
-                    if code == 0 and os.path.isfile(job["output_fp"]):
+                    job["finished_at"] = time.time()
+                    job["log_tail"] = log_text[-2000:] if log_text else ""
+                    if job["cancelled"]:
+                        job["status"] = "🚫 已取消"
+                        job["progress"] = "用户中止"
+                    elif code == 0 and os.path.isfile(job["output_fp"]):
                         job["status"] = "✅ 已完成"
+                        job["pct"] = 100.0
                         job["progress"] = os.path.relpath(job["output_fp"], OUTPUTS_DIR)
                         job["done_ok"] = True
                     else:
@@ -960,22 +1198,89 @@ class BatchQueueManager:
             except Exception as exc:
                 with self._lock:
                     job["elapsed"] = f"{time.monotonic() - t0:.1f}s"
-                    job["status"] = "❌ 失败"
-                    job["progress"] = str(exc)[:90]
+                    job["finished_at"] = time.time()
+                    job["status"] = "🚫 已取消" if job["cancelled"] else "❌ 失败"
+                    job["progress"] = "用户中止" if job["cancelled"] else str(exc)[:90]
             finally:
+                with self._lock:
+                    self._active_proc = None
+                    self._active_job_id = None
                 try:
                     shutil.rmtree(job["stage_dir"], ignore_errors=True)
                 except Exception:
                     pass
 
+    def cancel_job(self, job_id: str) -> str:
+        proc_to_kill = None
+        msg = "未找到该任务"
+        with self._lock:
+            for job in self._jobs:
+                if job["id"] == job_id:
+                    if job["status"] == "⏳ 排队中":
+                        job["cancelled"] = True
+                        job["status"] = "🚫 已取消"
+                        job["progress"] = "用户取消"
+                        job["finished_at"] = time.time()
+                        try:
+                            shutil.rmtree(job["stage_dir"], ignore_errors=True)
+                        except Exception:
+                            pass
+                        msg = f"已取消排队任务 {job_id}"
+                    elif job["status"] == "🚀 处理中":
+                        job["cancelled"] = True
+                        job["progress"] = "正在中止..."
+                        if self._active_job_id == job_id and self._active_proc is not None:
+                            proc_to_kill = self._active_proc
+                        msg = f"正在中止任务 {job_id}"
+                    else:
+                        msg = f"任务 {job_id} 已结束"
+                    break
+        if proc_to_kill is not None:
+            try:
+                proc_to_kill.terminate()
+            except Exception:
+                pass
+        return msg
+
+    def move_job(self, job_id: str, direction: str) -> bool:
+        with self._lock:
+            pending_indices = [i for i, j in enumerate(self._jobs) if j["status"] == "⏳ 排队中"]
+            pos = None
+            for idx_in_p, list_idx in enumerate(pending_indices):
+                if self._jobs[list_idx]["id"] == job_id:
+                    pos = idx_in_p
+                    break
+            if pos is None:
+                return False
+            swap_pos = pos - 1 if direction == "up" else pos + 1
+            if swap_pos < 0 or swap_pos >= len(pending_indices):
+                return False
+            i1, i2 = pending_indices[pos], pending_indices[swap_pos]
+            self._jobs[i1], self._jobs[i2] = self._jobs[i2], self._jobs[i1]
+            return True
+
+    def reorder_job(self, src_id: str, dst_id: str) -> bool:
+        if not src_id or not dst_id or src_id == dst_id:
+            return False
+        with self._lock:
+            src_idx = next((i for i, j in enumerate(self._jobs) if j["id"] == src_id and j["status"] == "⏳ 排队中"), None)
+            dst_idx = next((i for i, j in enumerate(self._jobs) if j["id"] == dst_id and j["status"] == "⏳ 排队中"), None)
+            if src_idx is None or dst_idx is None:
+                return False
+            item = self._jobs.pop(src_idx)
+            self._jobs.insert(dst_idx, item)
+            return True
+
     def cancel_pending(self) -> int:
         cnt = 0
+        now = time.time()
         with self._lock:
             for job in self._jobs:
                 if job["status"] == "⏳ 排队中":
                     job["cancelled"] = True
                     job["status"] = "🚫 已取消"
                     job["progress"] = "用户取消"
+                    job["finished_at"] = now
                     try:
                         shutil.rmtree(job["stage_dir"], ignore_errors=True)
                     except Exception:
@@ -989,9 +1294,25 @@ class BatchQueueManager:
             self._jobs = [j for j in self._jobs if j["status"] in ("⏳ 排队中", "🚀 处理中")]
             return before - len(self._jobs)
 
-    def pack_completed_zip(self) -> Optional[str]:
+    def get_job(self, job_id: Optional[str]) -> Optional[Dict]:
+        if not job_id:
+            return None
         with self._lock:
-            files = [j["output_fp"] for j in self._jobs if j["done_ok"] and os.path.isfile(j["output_fp"])]
+            for j in self._jobs:
+                if j["id"] == job_id:
+                    return dict(j)
+        return None
+
+    def pack_completed_zip(self) -> Optional[str]:
+        now = time.time()
+        with self._lock:
+            files = [
+                j["output_fp"]
+                for j in self._jobs
+                if j["done_ok"]
+                and os.path.isfile(j["output_fp"])
+                and (j["finished_at"] is None or now - j["finished_at"] <= self.RETENTION_SECONDS)
+            ]
         if not files:
             return None
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1001,25 +1322,265 @@ class BatchQueueManager:
                 zf.write(fp, arcname=os.path.basename(fp))
         return zip_path
 
+    def _visible_jobs_locked(self) -> List[Dict]:
+        now = time.time()
+        return [
+            j for j in self._jobs
+            if j["finished_at"] is None or (now - j["finished_at"] <= self.RETENTION_SECONDS)
+        ]
+
+    def get_pill_label(self, is_open: bool = False) -> str:
+        arrow = "▴" if is_open else "▾"
+        with self._lock:
+            vis = self._visible_jobs_locked()
+            n_run = sum(1 for j in vis if j["status"] == "🚀 处理中")
+            n_wait = sum(1 for j in vis if j["status"] == "⏳ 排队中")
+            n_ok = sum(1 for j in vis if j["status"] == "✅ 已完成")
+        active = n_run + n_wait
+        if active > 0:
+            return f"📋 执行中 ({active}) {arrow}"
+        if n_ok > 0:
+            return f"📋 执行中 · 已完成 {n_ok} {arrow}"
+        return f"📋 执行中 (0) {arrow}"
+
+    def render_drawer_html(self) -> str:
+        with self._lock:
+            vis = self._visible_jobs_locked()
+            running = [j for j in vis if j["status"] == "🚀 处理中"]
+            pending = [j for j in vis if j["status"] == "⏳ 排队中"]
+            finished = [j for j in vis if j["status"] not in ("🚀 处理中", "⏳ 排队中")]
+            finished.sort(key=lambda x: x.get("finished_at") or 0, reverse=True)
+            ordered = running + pending + finished
+
+        n_run, n_wait, n_done = len(running), len(pending), sum(1 for j in finished if j["done_ok"])
+        items_html = []
+
+        for j in ordered:
+            jid = html_lib.escape(j["id"])
+            fname = html_lib.escape(j["filename"])
+            head_lbl = html_lib.escape(j["head_label"])
+            kind = html_lib.escape(j["kind"])
+            stab = html_lib.escape(j.get("source_tab", ""))
+            status = j["status"]
+            prog = html_lib.escape(j["progress"])
+            elapsed = html_lib.escape(j["elapsed"])
+
+            if status == "🚀 处理中":
+                pct = j.get("pct", 0.0)
+                items_html.append(f"""
+                <div class="qd-item running" data-job-id="{jid}">
+                  <div class="qd-left">
+                    <div class="qd-info">
+                      <div class="qd-name-row">
+                        <span class="qd-id">{jid}</span>
+                        <span class="qd-filename" title="{fname}">{fname}</span>
+                        <span class="qd-meta">🚀 处理中 · {kind} · {head_lbl} · {elapsed}</span>
+                      </div>
+                      <div class="qd-prog-text">{pct:.0f}% · {prog}</div>
+                      <div class="qd-bar-bg"><div class="qd-bar-fill" style="width:{pct:.1f}%"></div></div>
+                    </div>
+                  </div>
+                  <div class="qd-actions">
+                    <button type="button" class="qd-btn danger" data-q-action="cancel" data-job-id="{jid}">⏹ 中止</button>
+                  </div>
+                </div>""")
+            elif status == "⏳ 排队中":
+                items_html.append(f"""
+                <div class="qd-item pending" draggable="true" data-job-id="{jid}">
+                  <div class="qd-left">
+                    <span class="qd-handle" title="拖拽调整顺序">⋮⋮</span>
+                    <div class="qd-info">
+                      <div class="qd-name-row">
+                        <span class="qd-id">{jid}</span>
+                        <span class="qd-filename" title="{fname}">{fname}</span>
+                        <span class="qd-meta">⏳ 排队中 · {kind} · {head_lbl} · 来自{stab}</span>
+                      </div>
+                      <div class="qd-prog-text">可拖动此行调整顺序，或使用右侧按钮</div>
+                    </div>
+                  </div>
+                  <div class="qd-actions">
+                    <button type="button" class="qd-btn" data-q-action="up" data-job-id="{jid}" title="上移">↑</button>
+                    <button type="button" class="qd-btn" data-q-action="down" data-job-id="{jid}" title="下移">↓</button>
+                    <button type="button" class="qd-btn danger" data-q-action="cancel" data-job-id="{jid}">✕ 取消</button>
+                  </div>
+                </div>""")
+            elif status == "✅ 已完成" and j["done_ok"] and os.path.isfile(j["output_fp"]):
+                encoded_path = urllib.parse.quote(j["output_fp"], safe="/")
+                dl_name = html_lib.escape(os.path.basename(j["output_fp"]))
+                items_html.append(f"""
+                <div class="qd-item done" data-job-id="{jid}">
+                  <div class="qd-left">
+                    <div class="qd-info">
+                      <div class="qd-name-row">
+                        <span class="qd-id">{jid}</span>
+                        <span class="qd-filename" title="{fname}">{fname}</span>
+                        <span class="qd-meta">✅ 已完成 · {kind} · {head_lbl} · 耗时 {elapsed}</span>
+                      </div>
+                      <div class="qd-prog-text">{prog}</div>
+                    </div>
+                  </div>
+                  <div class="qd-actions">
+                    <a class="qd-btn download" href="/gradio_api/file={encoded_path}" download="{dl_name}">⬇️ 下载</a>
+                  </div>
+                </div>""")
+            else:
+                items_html.append(f"""
+                <div class="qd-item ended" data-job-id="{jid}">
+                  <div class="qd-left">
+                    <div class="qd-info">
+                      <div class="qd-name-row">
+                        <span class="qd-id">{jid}</span>
+                        <span class="qd-filename" title="{fname}">{fname}</span>
+                        <span class="qd-meta">{html_lib.escape(status)} · {kind} · {elapsed}</span>
+                      </div>
+                      <div class="qd-prog-text">{prog}</div>
+                    </div>
+                  </div>
+                </div>""")
+
+        body_html = "".join(items_html) if items_html else '<div class="qd-empty">当前没有执行中或 24 小时内完成的任务</div>'
+        return f"""
+        <div class="queue-drawer">
+          <div class="qd-header">
+            <div>
+              <span class="qd-title">📋 全局任务队列</span>
+              <span class="qd-sub">（单文件与批量任务统一调度 · 处理中 {n_run} · 排队 {n_wait} · 24h已完成 {n_done}）</span>
+            </div>
+            <div class="qd-actions">
+              <button type="button" class="qd-btn" data-q-action="clear_finished" data-job-id="">🧹 清理已结束</button>
+              <button type="button" class="qd-btn danger" data-q-action="cancel_all" data-job-id="">⏹ 取消全部排队</button>
+            </div>
+          </div>
+          <div class="qd-list">{body_html}</div>
+          <div class="qd-footer">
+            <span>💡 仅显示近 24 小时内的任务记录，完成超过 24 小时的产物请前往「🗂️ 资产库」查找。</span>
+            <span>支持拖拽 ⋮⋮ 调整排队顺序</span>
+          </div>
+        </div>
+        """
+
     def snapshot(self) -> Tuple[str, List[List[str]], List[str]]:
         with self._lock:
-            n_run = sum(1 for j in self._jobs if j["status"] == "🚀 处理中")
-            n_wait = sum(1 for j in self._jobs if j["status"] == "⏳ 排队中")
-            n_ok = sum(1 for j in self._jobs if j["status"] == "✅ 已完成")
-            n_fail = sum(1 for j in self._jobs if j["status"] == "❌ 失败")
+            vis = self._visible_jobs_locked()
+            n_run = sum(1 for j in vis if j["status"] == "🚀 处理中")
+            n_wait = sum(1 for j in vis if j["status"] == "⏳ 排队中")
+            n_ok = sum(1 for j in vis if j["status"] == "✅ 已完成")
+            n_fail = sum(1 for j in vis if j["status"] == "❌ 失败")
             summary = (
-                f"队列总览：🚀 处理中 **{n_run}** · ⏳ 排队中 **{n_wait}** · "
-                f"✅ 已完成 **{n_ok}** · ❌ 失败 **{n_fail}**（每 3 秒自动刷新，支持随时追加新文件）"
+                f"队列总览（近 24 小时）：🚀 处理中 **{n_run}** · ⏳ 排队中 **{n_wait}** · "
+                f"✅ 已完成 **{n_ok}** · ❌ 失败 **{n_fail}**（支持在右上角「执行中」面板拖拽改序 / 取消 / 下载）"
             )
             rows = [
                 [j["id"], j["filename"], j["kind"], j["head_label"], j["status"], j["progress"], j["elapsed"]]
-                for j in reversed(self._jobs)
+                for j in reversed(vis)
             ]
-            done_files = [j["output_fp"] for j in self._jobs if j["done_ok"] and os.path.isfile(j["output_fp"])]
+            done_files = [j["output_fp"] for j in vis if j["done_ok"] and os.path.isfile(j["output_fp"])]
         return summary, rows, done_files
 
 
 BATCH_QUEUE = BatchQueueManager()
+
+QUEUE_JS_HEAD = """
+<script>
+(function() {
+  if (window.__roopQueueBound) return;
+  window.__roopQueueBound = true;
+  let draggedJobId = null;
+
+  function dispatchQueueAction(payload) {
+    const box = document.querySelector('#queue_action_bridge textarea, #queue_action_bridge input');
+    const btn = document.querySelector('#queue_action_trigger');
+    if (!box || !btn) return;
+    const setter = Object.getOwnPropertyDescriptor(
+      box.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+      'value'
+    ).set;
+    setter.call(box, JSON.stringify({ ...payload, ts: Date.now() }));
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    setTimeout(() => btn.click(), 30);
+  }
+
+  document.addEventListener('click', function(e) {
+    const btn = e.target.closest('[data-q-action]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dispatchQueueAction({
+      action: btn.getAttribute('data-q-action'),
+      job_id: btn.getAttribute('data-job-id') || ''
+    });
+  }, true);
+
+  document.addEventListener('dragstart', function(e) {
+    const item = e.target.closest('.qd-item.pending[draggable="true"]');
+    if (!item) return;
+    draggedJobId = item.getAttribute('data-job-id');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', draggedJobId);
+  });
+
+  document.addEventListener('dragover', function(e) {
+    const item = e.target.closest('.qd-item.pending[draggable="true"]');
+    if (!item || !draggedJobId) return;
+    e.preventDefault();
+    item.classList.add('drag-over');
+  });
+
+  document.addEventListener('dragleave', function(e) {
+    const item = e.target.closest('.qd-item.pending[draggable="true"]');
+    if (item) item.classList.remove('drag-over');
+  });
+
+  document.addEventListener('drop', function(e) {
+    const item = e.target.closest('.qd-item.pending[draggable="true"]');
+    if (!item || !draggedJobId) return;
+    e.preventDefault();
+    item.classList.remove('drag-over');
+    const targetId = item.getAttribute('data-job-id');
+    if (targetId && targetId !== draggedJobId) {
+      dispatchQueueAction({ action: 'reorder', job_id: draggedJobId, target_id: targetId });
+    }
+    draggedJobId = null;
+  });
+})();
+</script>
+"""
+
+
+def handle_queue_bridge_action(payload_str: str, queue_open: bool):
+    try:
+        data = json.loads(payload_str or "{}")
+    except Exception:
+        data = {}
+    action = data.get("action", "")
+    job_id = data.get("job_id", "")
+    target_id = data.get("target_id", "")
+
+    if action == "cancel" and job_id:
+        gr.Info(BATCH_QUEUE.cancel_job(job_id))
+    elif action == "up" and job_id:
+        BATCH_QUEUE.move_job(job_id, "up")
+    elif action == "down" and job_id:
+        BATCH_QUEUE.move_job(job_id, "down")
+    elif action == "reorder" and job_id and target_id:
+        if BATCH_QUEUE.reorder_job(job_id, target_id):
+            gr.Info(f"已调整队列顺序：{job_id} → {target_id}")
+    elif action == "cancel_all":
+        cnt = BATCH_QUEUE.cancel_pending()
+        gr.Info(f"已取消 {cnt} 个排队任务" if cnt else "当前无排队任务")
+    elif action == "clear_finished":
+        cnt = BATCH_QUEUE.clear_finished()
+        gr.Info(f"已清理 {cnt} 条已结束记录" if cnt else "无可清理记录")
+
+    summary, rows, done_files = BATCH_QUEUE.snapshot()
+    BATCH_QUEUE._last_done_files = list(done_files)
+    return (
+        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
+        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=queue_open),
+        summary,
+        rows,
+        done_files,
+    )
 
 
 def enqueue_batch_media(
@@ -1034,6 +1595,7 @@ def enqueue_batch_media(
     keep_fps,
     face_sim_dist,
     threads,
+    queue_open,
 ):
     source_paths = collect_source_images(head_image_fp, extra_head_files)
     if not source_paths:
@@ -1042,7 +1604,7 @@ def enqueue_batch_media(
         raise gr.Error("请先上传至少一个目标图片或视频")
 
     media_paths = [f if isinstance(f, str) else f.name for f in target_media_files]
-    added, skipped = BATCH_QUEUE.enqueue(
+    added, skipped, _ = BATCH_QUEUE.enqueue(
         source_paths=source_paths,
         media_paths=media_paths,
         output_folder=output_folder,
@@ -1053,16 +1615,79 @@ def enqueue_batch_media(
         keep_fps=keep_fps,
         face_sim_dist=face_sim_dist,
         threads=threads,
+        source_tab="批量",
     )
     if added > 0:
-        msg = f"已追加 {added} 个任务到队尾" + (f"（跳过 {skipped} 个不支持格式）" if skipped else "")
+        msg = f"已追加 {added} 个任务到全局队列" + (f"（跳过 {skipped} 个不支持格式）" if skipped else "")
         gr.Info(msg)
     else:
         gr.Warning("没有有效文件加入队列（请上传图片或视频）")
 
     summary, rows, done_files = BATCH_QUEUE.snapshot()
     BATCH_QUEUE._last_done_files = list(done_files)
-    return None, summary, rows, done_files, render_topbar_html()
+    return (
+        None,
+        summary,
+        rows,
+        done_files,
+        render_topbar_html(),
+        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
+        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=queue_open),
+    )
+
+
+def enqueue_single_media(
+    head_image_fp,
+    extra_head_files,
+    target_file_obj,
+    output_folder,
+    auto_archive_input,
+    use_enhancer,
+    skip_nonswap_frame,
+    use_many_faces,
+    keep_fps,
+    face_sim_dist,
+    threads,
+    queue_open,
+):
+    source_paths = collect_source_images(head_image_fp, extra_head_files)
+    if not source_paths:
+        raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
+    if not target_file_obj:
+        raise gr.Error("请先上传目标图片或视频")
+
+    target_fp = target_file_obj if isinstance(target_file_obj, str) else target_file_obj.name
+    if not target_fp or not os.path.isfile(target_fp):
+        raise gr.Error("上传文件无效，请重新上传")
+
+    added, _, ids = BATCH_QUEUE.enqueue(
+        source_paths=source_paths,
+        media_paths=[target_fp],
+        output_folder=output_folder,
+        auto_archive_input=auto_archive_input,
+        use_enhancer=use_enhancer,
+        skip_nonswap_frame=skip_nonswap_frame,
+        use_many_faces=use_many_faces,
+        keep_fps=keep_fps,
+        face_sim_dist=face_sim_dist,
+        threads=threads,
+        source_tab="单文件",
+    )
+    if added == 0:
+        raise gr.Error("不支持的文件格式，请上传图片或视频")
+
+    jid = ids[0]
+    gr.Info(f"已加入全局队列 {jid}！可在右上角「执行中」实时查看进度，本页完成后也会自动显示结果")
+    summary, rows, done_files = BATCH_QUEUE.snapshot()
+    return (
+        jid,
+        f"⏳ 已加入全局队列 **{jid}**，正在等待/执行中...（可继续提交其他任务，或点击右上角「📋 执行中」管理队列）",
+        render_topbar_html(),
+        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
+        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=queue_open),
+        summary,
+        rows,
+    )
 
 
 def cancel_queue_pending():
@@ -1624,7 +2249,16 @@ def toggle_monitor_card(is_open: bool):
     )
 
 
-def refresh_monitor_tick(is_open: bool):
+def toggle_queue_drawer(is_open: bool):
+    new_open = not is_open
+    return (
+        new_open,
+        gr.update(value=BATCH_QUEUE.get_pill_label(new_open)),
+        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=new_open),
+    )
+
+
+def refresh_monitor_tick(monitor_open: bool, queue_open: bool, tracked_single_id: Optional[str]):
     q_summary, q_rows, done_files = BATCH_QUEUE.snapshot()
     if done_files != BATCH_QUEUE._last_done_files:
         BATCH_QUEUE._last_done_files = list(done_files)
@@ -1632,20 +2266,42 @@ def refresh_monitor_tick(is_open: bool):
     else:
         files_upd = gr.update()
 
-    if is_open:
-        return (
-            gr.update(value=get_monitor_pill_label(True)),
-            gr.update(value=render_telemetry_card_html(), visible=True),
-            q_summary,
-            q_rows,
-            files_upd,
-        )
+    # Track single-file tab job completion without blocking UI
+    next_single_id = tracked_single_id
+    s_vid_u, s_img_u, s_dl_u, s_log_u = gr.update(), gr.update(), gr.update(), gr.update()
+    if tracked_single_id:
+        job = BATCH_QUEUE.get_job(tracked_single_id)
+        if job:
+            if job["status"] == "✅ 已完成" and job["done_ok"] and os.path.isfile(job["output_fp"]):
+                out_fp = job["output_fp"]
+                if job["kind"] == "视频":
+                    s_vid_u = gr.update(value=out_fp, visible=True)
+                    s_img_u = gr.update(value=None, visible=False)
+                else:
+                    s_vid_u = gr.update(value=None, visible=False)
+                    s_img_u = gr.update(value=out_fp, visible=True)
+                s_dl_u = out_fp
+                s_log_u = f"完成 ({tracked_single_id}): {os.path.relpath(out_fp, OUTPUTS_DIR)}\n\n{job.get('log_tail', '')}"
+                next_single_id = None
+            elif job["status"] in ("❌ 失败", "🚫 已取消"):
+                s_log_u = f"{job['status']} ({tracked_single_id}): {job['progress']}\n\n{job.get('log_tail', '')}"
+                next_single_id = None
+            elif job["status"] == "🚀 处理中":
+                s_log_u = f"🚀 {tracked_single_id} 处理中 ({job['pct']:.0f}%) · {job['progress']} · 已耗时 {job['elapsed']}"
+
     return (
-        gr.update(value=get_monitor_pill_label(False)),
-        gr.update(),
+        gr.update(value=get_monitor_pill_label(monitor_open)),
+        gr.update(value=render_telemetry_card_html(), visible=True) if monitor_open else gr.update(),
+        gr.update(value=BATCH_QUEUE.get_pill_label(queue_open)),
+        gr.update(value=BATCH_QUEUE.render_drawer_html(), visible=True) if queue_open else gr.update(),
         q_summary,
         q_rows,
         files_upd,
+        next_single_id,
+        s_vid_u,
+        s_img_u,
+        s_dl_u,
+        s_log_u,
     )
 
 
@@ -1656,17 +2312,28 @@ def build_demo():
 
     with gr.Blocks(title="Roop AIGC Studio") as demo:
         monitor_open_state = gr.State(False)
+        queue_open_state = gr.State(False)
+        tracked_single_job_state = gr.State(None)
 
         with gr.Row(elem_classes=["topbar-shell"]):
             topbar_html = gr.HTML(render_topbar_html(), scale=5)
+            btn_queue_pill = gr.Button(
+                BATCH_QUEUE.get_pill_label(False),
+                scale=0,
+                min_width=148,
+                elem_classes=["queue-pill-btn"],
+            )
             btn_monitor_pill = gr.Button(
                 get_monitor_pill_label(False),
                 scale=0,
-                min_width=195,
+                min_width=190,
                 elem_classes=["monitor-pill-btn"],
             )
 
+        queue_drawer_html = gr.HTML(BATCH_QUEUE.render_drawer_html(), visible=False)
         telemetry_card = gr.HTML(render_telemetry_card_html(), visible=False)
+        queue_action_bridge = gr.Textbox(elem_id="queue_action_bridge", elem_classes=["hidden-bridge"], show_label=False)
+        queue_action_trigger = gr.Button("run", elem_id="queue_action_trigger", elem_classes=["hidden-bridge"])
         metrics_timer = gr.Timer(value=3.0)
 
         with gr.Row(elem_classes=["workbench-row"]):
@@ -1864,6 +2531,16 @@ def build_demo():
         # -------------------------------------------------------------------
         # Event Bindings
         # -------------------------------------------------------------------
+        btn_queue_pill.click(
+            toggle_queue_drawer,
+            inputs=[queue_open_state],
+            outputs=[queue_open_state, btn_queue_pill, queue_drawer_html],
+        )
+        queue_action_trigger.click(
+            handle_queue_bridge_action,
+            inputs=[queue_action_bridge, queue_open_state],
+            outputs=[btn_queue_pill, queue_drawer_html, queue_summary_md, queue_table, batch_files_output],
+        )
         btn_monitor_pill.click(
             toggle_monitor_card,
             inputs=[monitor_open_state],
@@ -1871,8 +2548,21 @@ def build_demo():
         )
         metrics_timer.tick(
             refresh_monitor_tick,
-            inputs=[monitor_open_state],
-            outputs=[btn_monitor_pill, telemetry_card, queue_summary_md, queue_table, batch_files_output],
+            inputs=[monitor_open_state, queue_open_state, tracked_single_job_state],
+            outputs=[
+                btn_monitor_pill,
+                telemetry_card,
+                btn_queue_pill,
+                queue_drawer_html,
+                queue_summary_md,
+                queue_table,
+                batch_files_output,
+                tracked_single_job_state,
+                single_output_video,
+                single_output_image,
+                single_output_download,
+                single_log,
+            ],
         )
 
         head_image_fp.change(
@@ -1902,7 +2592,7 @@ def build_demo():
             outputs=[single_input_video, single_input_image, single_input_hint],
         )
         btn_single_run.click(
-            process_single_media,
+            enqueue_single_media,
             inputs=[
                 head_image_fp,
                 extra_head_files,
@@ -1915,8 +2605,17 @@ def build_demo():
                 keep_fps_checkbox,
                 face_sim_dist,
                 threads_slider,
+                queue_open_state,
             ],
-            outputs=[single_output_video, single_output_image, single_output_download, single_log, topbar_html],
+            outputs=[
+                tracked_single_job_state,
+                single_log,
+                topbar_html,
+                btn_queue_pill,
+                queue_drawer_html,
+                queue_summary_md,
+                queue_table,
+            ],
         )
         btn_batch.click(
             enqueue_batch_media,
@@ -1932,8 +2631,17 @@ def build_demo():
                 keep_fps_checkbox,
                 face_sim_dist,
                 threads_slider,
+                queue_open_state,
             ],
-            outputs=[batch_videos_input, queue_summary_md, queue_table, batch_files_output, topbar_html],
+            outputs=[
+                batch_videos_input,
+                queue_summary_md,
+                queue_table,
+                batch_files_output,
+                topbar_html,
+                btn_queue_pill,
+                queue_drawer_html,
+            ],
         )
         btn_queue_cancel.click(
             cancel_queue_pending,
@@ -2071,4 +2779,5 @@ if __name__ == "__main__":
         allowed_paths=[HEADS_DIR, INPUTS_DIR, OUTPUTS_DIR],
         theme=theme,
         css=CUSTOM_CSS,
+        head=QUEUE_JS_HEAD,
     )
