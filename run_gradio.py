@@ -794,6 +794,302 @@ def run_roop(cmd, use_enhancer: bool = False, progress_cb=None) -> Tuple[int, st
 
 
 # ---------------------------------------------------------------------------
+# Background FIFO Job Queue Manager (Append-while-running Batch Processing)
+# ---------------------------------------------------------------------------
+
+QUEUE_STAGING_DIR = os.path.join(INPUTS_DIR, ".queue_staging")
+os.makedirs(QUEUE_STAGING_DIR, exist_ok=True)
+
+
+class BatchQueueManager:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._event = threading.Event()
+        self._jobs: List[Dict] = []
+        self._seq = 0
+        self._worker_started = False
+        self._last_done_files: List[str] = []
+
+    def ensure_worker(self):
+        with self._lock:
+            if self._worker_started:
+                return
+            self._worker_started = True
+        threading.Thread(target=self._worker_loop, daemon=True).start()
+
+    def _stage_file(self, src_fp: str, job_dir: str, prefix: str = "") -> str:
+        os.makedirs(job_dir, exist_ok=True)
+        base = os.path.basename(src_fp)
+        dst = os.path.join(job_dir, f"{prefix}{base}")
+        if os.path.abspath(src_fp) != os.path.abspath(dst):
+            shutil.copy2(src_fp, dst)
+        return dst
+
+    def enqueue(
+        self,
+        source_paths: List[str],
+        media_paths: List[str],
+        output_folder: str,
+        auto_archive_input: bool,
+        use_enhancer: bool,
+        skip_nonswap_frame: bool,
+        use_many_faces: bool,
+        keep_fps: bool,
+        face_sim_dist: float,
+        threads: int,
+    ) -> Tuple[int, int]:
+        self.ensure_worker()
+        out_dir = resolve_output_dir(output_folder)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        head_base = Path(source_paths[0]).stem
+        head_stem = head_base + (f"_avg{len(source_paths)}" if len(source_paths) > 1 else "")
+        head_label = f"{head_base} (平均{len(source_paths)}张)" if len(source_paths) > 1 else head_base
+
+        added = 0
+        skipped = 0
+        with self._lock:
+            for mpath in media_paths:
+                if not mpath or not os.path.isfile(mpath):
+                    skipped += 1
+                    continue
+                ext = Path(mpath).suffix.lower()
+                if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS:
+                    skipped += 1
+                    continue
+
+                if auto_archive_input:
+                    archive_uploaded_input(mpath)
+
+                self._seq += 1
+                job_id = f"#{self._seq}"
+                job_stage_dir = os.path.join(QUEUE_STAGING_DIR, f"job_{self._seq}_{ts}")
+                staged_sources = [self._stage_file(sp, job_stage_dir, f"src{i}_") for i, sp in enumerate(source_paths)]
+                staged_target = self._stage_file(mpath, job_stage_dir, "tgt_")
+
+                mname = os.path.basename(mpath)
+                target_stem = Path(mpath).stem
+                if ext in IMAGE_EXTS:
+                    kind = "图片"
+                    output_fp = os.path.join(out_dir, f"{head_stem}_{target_stem}_{ts}_{self._seq}_swap.jpeg")
+                    cmd = build_roop_cmd(
+                        head_image_fp=staged_sources[0],
+                        target_fp=staged_target,
+                        output_fp=output_fp,
+                        use_enhancer=use_enhancer,
+                        face_sim_dist=face_sim_dist,
+                        threads=threads,
+                        skip_nonswap_frame=False,
+                        use_many_faces=use_many_faces,
+                        keep_fps=False,
+                        source_paths=staged_sources,
+                    )
+                else:
+                    kind = "视频"
+                    output_fp = os.path.join(out_dir, f"{head_stem}_{target_stem}_{ts}_{self._seq}_swap.mp4")
+                    cmd = build_roop_cmd(
+                        head_image_fp=staged_sources[0],
+                        target_fp=staged_target,
+                        output_fp=output_fp,
+                        use_enhancer=use_enhancer,
+                        face_sim_dist=face_sim_dist,
+                        threads=threads,
+                        skip_nonswap_frame=skip_nonswap_frame,
+                        use_many_faces=use_many_faces,
+                        keep_fps=keep_fps,
+                        source_paths=staged_sources,
+                    )
+
+                self._jobs.append({
+                    "id": job_id,
+                    "filename": mname,
+                    "kind": kind,
+                    "head_label": head_label,
+                    "status": "⏳ 排队中",
+                    "progress": "等待执行",
+                    "elapsed": "-",
+                    "output_fp": output_fp,
+                    "stage_dir": job_stage_dir,
+                    "cmd": cmd,
+                    "use_enhancer": use_enhancer,
+                    "cancelled": False,
+                    "done_ok": False,
+                })
+                added += 1
+
+        if added > 0:
+            self._event.set()
+        return added, skipped
+
+    def _next_pending_job(self) -> Optional[Dict]:
+        with self._lock:
+            for job in self._jobs:
+                if job["status"] == "⏳ 排队中" and not job["cancelled"]:
+                    job["status"] = "🚀 处理中"
+                    job["progress"] = "准备启动..."
+                    return job
+        return None
+
+    def _worker_loop(self):
+        while True:
+            job = self._next_pending_job()
+            if job is None:
+                self._event.clear()
+                self._event.wait(timeout=2.0)
+                continue
+
+            t0 = time.monotonic()
+
+            def _cb(frac: float, desc: str, j=job, start_t=t0):
+                with self._lock:
+                    j["progress"] = f"{frac * 100:.0f}% · {desc}"
+                    j["elapsed"] = f"{time.monotonic() - start_t:.0f}s"
+
+            try:
+                code, log_text = run_roop(job["cmd"], use_enhancer=job["use_enhancer"], progress_cb=_cb)
+                elapsed_s = f"{time.monotonic() - t0:.1f}s"
+                with self._lock:
+                    job["elapsed"] = elapsed_s
+                    if code == 0 and os.path.isfile(job["output_fp"]):
+                        job["status"] = "✅ 已完成"
+                        job["progress"] = os.path.relpath(job["output_fp"], OUTPUTS_DIR)
+                        job["done_ok"] = True
+                    else:
+                        tail = (log_text.splitlines()[-1] if log_text else f"exit={code}")[:90]
+                        job["status"] = "❌ 失败"
+                        job["progress"] = tail
+            except Exception as exc:
+                with self._lock:
+                    job["elapsed"] = f"{time.monotonic() - t0:.1f}s"
+                    job["status"] = "❌ 失败"
+                    job["progress"] = str(exc)[:90]
+            finally:
+                try:
+                    shutil.rmtree(job["stage_dir"], ignore_errors=True)
+                except Exception:
+                    pass
+
+    def cancel_pending(self) -> int:
+        cnt = 0
+        with self._lock:
+            for job in self._jobs:
+                if job["status"] == "⏳ 排队中":
+                    job["cancelled"] = True
+                    job["status"] = "🚫 已取消"
+                    job["progress"] = "用户取消"
+                    try:
+                        shutil.rmtree(job["stage_dir"], ignore_errors=True)
+                    except Exception:
+                        pass
+                    cnt += 1
+        return cnt
+
+    def clear_finished(self) -> int:
+        with self._lock:
+            before = len(self._jobs)
+            self._jobs = [j for j in self._jobs if j["status"] in ("⏳ 排队中", "🚀 处理中")]
+            return before - len(self._jobs)
+
+    def pack_completed_zip(self) -> Optional[str]:
+        with self._lock:
+            files = [j["output_fp"] for j in self._jobs if j["done_ok"] and os.path.isfile(j["output_fp"])]
+        if not files:
+            return None
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        zip_path = os.path.join(OUTPUTS_DIR, f"queue_batch_{ts}.zip")
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
+            for fp in files:
+                zf.write(fp, arcname=os.path.basename(fp))
+        return zip_path
+
+    def snapshot(self) -> Tuple[str, List[List[str]], List[str]]:
+        with self._lock:
+            n_run = sum(1 for j in self._jobs if j["status"] == "🚀 处理中")
+            n_wait = sum(1 for j in self._jobs if j["status"] == "⏳ 排队中")
+            n_ok = sum(1 for j in self._jobs if j["status"] == "✅ 已完成")
+            n_fail = sum(1 for j in self._jobs if j["status"] == "❌ 失败")
+            summary = (
+                f"队列总览：🚀 处理中 **{n_run}** · ⏳ 排队中 **{n_wait}** · "
+                f"✅ 已完成 **{n_ok}** · ❌ 失败 **{n_fail}**（每 3 秒自动刷新，支持随时追加新文件）"
+            )
+            rows = [
+                [j["id"], j["filename"], j["kind"], j["head_label"], j["status"], j["progress"], j["elapsed"]]
+                for j in reversed(self._jobs)
+            ]
+            done_files = [j["output_fp"] for j in self._jobs if j["done_ok"] and os.path.isfile(j["output_fp"])]
+        return summary, rows, done_files
+
+
+BATCH_QUEUE = BatchQueueManager()
+
+
+def enqueue_batch_media(
+    head_image_fp,
+    extra_head_files,
+    target_media_files,
+    output_folder,
+    auto_archive_input,
+    use_enhancer,
+    skip_nonswap_frame,
+    use_many_faces,
+    keep_fps,
+    face_sim_dist,
+    threads,
+):
+    source_paths = collect_source_images(head_image_fp, extra_head_files)
+    if not source_paths:
+        raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
+    if not target_media_files:
+        raise gr.Error("请先上传至少一个目标图片或视频")
+
+    media_paths = [f if isinstance(f, str) else f.name for f in target_media_files]
+    added, skipped = BATCH_QUEUE.enqueue(
+        source_paths=source_paths,
+        media_paths=media_paths,
+        output_folder=output_folder,
+        auto_archive_input=auto_archive_input,
+        use_enhancer=use_enhancer,
+        skip_nonswap_frame=skip_nonswap_frame,
+        use_many_faces=use_many_faces,
+        keep_fps=keep_fps,
+        face_sim_dist=face_sim_dist,
+        threads=threads,
+    )
+    if added > 0:
+        msg = f"已追加 {added} 个任务到队尾" + (f"（跳过 {skipped} 个不支持格式）" if skipped else "")
+        gr.Info(msg)
+    else:
+        gr.Warning("没有有效文件加入队列（请上传图片或视频）")
+
+    summary, rows, done_files = BATCH_QUEUE.snapshot()
+    BATCH_QUEUE._last_done_files = list(done_files)
+    return None, summary, rows, done_files, render_topbar_html()
+
+
+def cancel_queue_pending():
+    cnt = BATCH_QUEUE.cancel_pending()
+    gr.Info(f"已取消 {cnt} 个排队中的任务" if cnt else "当前没有排队中的任务")
+    summary, rows, done_files = BATCH_QUEUE.snapshot()
+    return summary, rows, done_files
+
+
+def clear_queue_finished():
+    cnt = BATCH_QUEUE.clear_finished()
+    gr.Info(f"已清理 {cnt} 条已完成/已结束记录（原产物文件保留在 outputs/）" if cnt else "没有可清理的已结束记录")
+    summary, rows, done_files = BATCH_QUEUE.snapshot()
+    BATCH_QUEUE._last_done_files = list(done_files)
+    return summary, rows, done_files
+
+
+def zip_queue_completed():
+    zp = BATCH_QUEUE.pack_completed_zip()
+    if not zp:
+        gr.Warning("当前队列还没有已完成的产物文件")
+        return None
+    gr.Info(f"已打包：{os.path.basename(zp)}")
+    return zp
+
+
+# ---------------------------------------------------------------------------
 # Character & Inference Handlers
 # ---------------------------------------------------------------------------
 
@@ -1329,14 +1625,27 @@ def toggle_monitor_card(is_open: bool):
 
 
 def refresh_monitor_tick(is_open: bool):
+    q_summary, q_rows, done_files = BATCH_QUEUE.snapshot()
+    if done_files != BATCH_QUEUE._last_done_files:
+        BATCH_QUEUE._last_done_files = list(done_files)
+        files_upd = done_files
+    else:
+        files_upd = gr.update()
+
     if is_open:
         return (
             gr.update(value=get_monitor_pill_label(True)),
             gr.update(value=render_telemetry_card_html(), visible=True),
+            q_summary,
+            q_rows,
+            files_upd,
         )
     return (
         gr.update(value=get_monitor_pill_label(False)),
         gr.update(),
+        q_summary,
+        q_rows,
+        files_upd,
     )
 
 
@@ -1453,24 +1762,35 @@ def build_demo():
                                 with gr.Accordion("📋 运行日志", open=False):
                                     single_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
 
-                    # Tab 2: 批量换脸（支持多图 / 多视频混合上传）
-                    with gr.Tab("📦 批量换脸（图 / 视频）"):
+                    # Tab 2: 异步批量队列（边跑边追加多图 / 多视频）
+                    with gr.Tab("📦 批量队列（图 / 视频）"):
                         with gr.Row(equal_height=False):
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
-                                gr.Markdown("批量上传目标图片或视频（支持混合上传，自动路由）", elem_classes=["card-title"])
+                                gr.Markdown("上传目标图片或视频（支持运行中持续追加到队尾）", elem_classes=["card-title"])
                                 batch_videos_input = gr.File(
                                     show_label=False,
                                     file_count="multiple",
                                     file_types=["image", "video"],
                                 )
-                                btn_batch = gr.Button("🚀 开始批量处理（实时进度）", variant="primary", size="lg")
+                                btn_batch = gr.Button("➕ 加入处理队列（秒级入队，不阻塞继续上传）", variant="primary", size="lg")
+                                with gr.Row(elem_classes=["align-center"]):
+                                    btn_queue_cancel = gr.Button("⏹️ 取消排队项", variant="secondary", size="sm")
+                                    btn_queue_clear = gr.Button("🧹 清理已结束记录", variant="secondary", size="sm")
 
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
-                                gr.Markdown("批量产出下载", elem_classes=["card-title"])
+                                gr.Markdown("已完成产物下载（自动归档 outputs/）", elem_classes=["card-title"])
+                                batch_files_output = gr.Files(label="队列已完成文件")
+                                with gr.Row(elem_classes=["align-center"]):
+                                    btn_queue_zip = gr.Button("📦 打包全部已完成 (.zip)", variant="secondary", size="sm")
                                 batch_zip_output = gr.File(label="一键打包下载 (.zip)")
-                                batch_files_output = gr.Files(label="单个结果文件（图 / 视频）")
-                        with gr.Accordion("📋 批量处理日志", open=False):
-                            batch_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
+
+                        with gr.Column(elem_classes=["panel-card"]):
+                            queue_summary_md = gr.Markdown("队列总览：🚀 处理中 **0** · ⏳ 排队中 **0** · ✅ 已完成 **0** · ❌ 失败 **0**（每 3 秒自动刷新，支持随时追加新文件）")
+                            queue_table = gr.Dataframe(
+                                headers=["ID", "文件名", "类型", "人物", "状态", "进度 / 详情", "耗时"],
+                                datatype=["str", "str", "str", "str", "str", "str", "str"],
+                                interactive=False,
+                            )
 
                     # Tab 3: 资产库
                     with gr.Tab("🗂️ 资产库"):
@@ -1552,7 +1872,7 @@ def build_demo():
         metrics_timer.tick(
             refresh_monitor_tick,
             inputs=[monitor_open_state],
-            outputs=[btn_monitor_pill, telemetry_card],
+            outputs=[btn_monitor_pill, telemetry_card, queue_summary_md, queue_table, batch_files_output],
         )
 
         head_image_fp.change(
@@ -1599,7 +1919,7 @@ def build_demo():
             outputs=[single_output_video, single_output_image, single_output_download, single_log, topbar_html],
         )
         btn_batch.click(
-            process_batch_videos,
+            enqueue_batch_media,
             inputs=[
                 head_image_fp,
                 extra_head_files,
@@ -1613,7 +1933,19 @@ def build_demo():
                 face_sim_dist,
                 threads_slider,
             ],
-            outputs=[batch_zip_output, batch_files_output, batch_log, topbar_html],
+            outputs=[batch_videos_input, queue_summary_md, queue_table, batch_files_output, topbar_html],
+        )
+        btn_queue_cancel.click(
+            cancel_queue_pending,
+            outputs=[queue_summary_md, queue_table, batch_files_output],
+        )
+        btn_queue_clear.click(
+            clear_queue_finished,
+            outputs=[queue_summary_md, queue_table, batch_files_output],
+        )
+        btn_queue_zip.click(
+            zip_queue_completed,
+            outputs=[batch_zip_output],
         )
 
         # Asset Library Bindings
