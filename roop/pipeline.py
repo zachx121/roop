@@ -12,7 +12,7 @@ import numpy as np
 from tqdm import tqdm
 
 import roop.globals
-from roop.face_analyser import get_face_analyser, get_one_face
+from roop.face_analyser import get_average_face, get_face_analyser, get_one_face
 from roop.face_reference import clear_face_reference, set_face_reference
 from roop.processors.frame import face_enhancer, face_swapper
 from roop.utilities import detect_fps, is_video, run_ffmpeg
@@ -116,7 +116,8 @@ def run_streaming_video_pipeline(update_status) -> bool:
     if use_swapper:
         get_face_analyser()
         face_swapper.get_face_swapper()
-        source_face = get_one_face(cv2.imread(source_path))
+        src_list = [p for p in (roop.globals.source_paths or []) if p] or ([source_path] if source_path else [])
+        source_face = get_average_face(src_list)
         if source_face is None:
             update_status("No face in source path detected.", "ROOP.PIPELINE")
             return False

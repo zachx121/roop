@@ -623,6 +623,26 @@ def render_topbar_html() -> str:
 # Roop Subprocess Runner with Real-Time Stage + Frame Progress
 # ---------------------------------------------------------------------------
 
+def collect_source_images(head_image_fp, extra_head_files) -> List[str]:
+    paths: List[str] = []
+    if head_image_fp and isinstance(head_image_fp, str) and os.path.isfile(head_image_fp):
+        paths.append(head_image_fp)
+    for item in extra_head_files or []:
+        fp = item if isinstance(item, str) else getattr(item, "name", None)
+        if fp and os.path.isfile(fp) and fp not in paths:
+            paths.append(fp)
+    return paths
+
+
+def render_multi_head_status(head_image_fp, extra_head_files) -> str:
+    sources = collect_source_images(head_image_fp, extra_head_files)
+    if len(sources) > 1:
+        return f"🧬 **平均脸融合已启用**：共 **{len(sources)}** 张参考图（均值 + L2 Norm）"
+    if len(sources) == 1:
+        return "当前：单图模式（展开上方可追加多张同人物参考图求平均脸）"
+    return "请上传主头像或追加多张参考图"
+
+
 def build_roop_cmd(
     head_image_fp: str,
     target_fp: str,
@@ -633,14 +653,16 @@ def build_roop_cmd(
     skip_nonswap_frame: bool = False,
     use_many_faces: bool = False,
     keep_fps: bool = True,
+    source_paths: Optional[List[str]] = None,
 ):
     processors = ["face_swapper", "face_enhancer"] if use_enhancer else ["face_swapper"]
+    all_sources = [p for p in (source_paths or []) if p] or [head_image_fp]
     cmd = [
         sys.executable,
         "-u",
         "run.py",
         "--execution-provider", EXECUTION_PROVIDER,
-        "-s", head_image_fp,
+        "-s", all_sources[0],
         "-t", target_fp,
         "-o", output_fp,
         "--similar-face-distance", str(face_sim_dist),
@@ -650,6 +672,8 @@ def build_roop_cmd(
         "--output-video-encoder", DEFAULT_VIDEO_ENCODER,
         "--frame-processor", *processors,
     ]
+    if len(all_sources) > 1:
+        cmd.extend(["--sources", *all_sources])
     if keep_fps:
         cmd.append("--keep-fps")
     if skip_nonswap_frame:
@@ -797,6 +821,7 @@ def refresh_heads():
 
 def process_image(
     head_image_fp,
+    extra_head_files,
     target_image_fp,
     output_folder,
     auto_archive_input,
@@ -806,7 +831,8 @@ def process_image(
     threads,
     progress=gr.Progress(),
 ):
-    if not head_image_fp:
+    source_paths = collect_source_images(head_image_fp, extra_head_files)
+    if not source_paths:
         raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
     if not target_image_fp:
         raise gr.Error("请先上传目标图片")
@@ -816,12 +842,12 @@ def process_image(
 
     out_dir = resolve_output_dir(output_folder)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    head_stem = Path(head_image_fp).stem
+    head_stem = Path(source_paths[0]).stem + (f"_avg{len(source_paths)}" if len(source_paths) > 1 else "")
     target_stem = Path(target_image_fp).stem
     output_fp = os.path.join(out_dir, f"{head_stem}_{target_stem}_{ts}_swap.jpeg")
 
     cmd = build_roop_cmd(
-        head_image_fp=head_image_fp,
+        head_image_fp=source_paths[0],
         target_fp=target_image_fp,
         output_fp=output_fp,
         use_enhancer=use_enhancer,
@@ -829,6 +855,7 @@ def process_image(
         threads=threads,
         use_many_faces=use_many_faces,
         keep_fps=False,
+        source_paths=source_paths,
     )
     code, log_text = run_roop(
         cmd,
@@ -843,6 +870,7 @@ def process_image(
 
 def process_video(
     head_image_fp,
+    extra_head_files,
     target_video_fp,
     output_folder,
     auto_archive_input,
@@ -854,7 +882,8 @@ def process_video(
     threads,
     progress=gr.Progress(),
 ):
-    if not head_image_fp:
+    source_paths = collect_source_images(head_image_fp, extra_head_files)
+    if not source_paths:
         raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
     if not target_video_fp:
         raise gr.Error("请先上传目标视频")
@@ -864,12 +893,12 @@ def process_video(
 
     out_dir = resolve_output_dir(output_folder)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    head_stem = Path(head_image_fp).stem
+    head_stem = Path(source_paths[0]).stem + (f"_avg{len(source_paths)}" if len(source_paths) > 1 else "")
     target_stem = Path(target_video_fp).stem
     output_fp = os.path.join(out_dir, f"{head_stem}_{target_stem}_{ts}_swap.mp4")
 
     cmd = build_roop_cmd(
-        head_image_fp=head_image_fp,
+        head_image_fp=source_paths[0],
         target_fp=target_video_fp,
         output_fp=output_fp,
         use_enhancer=use_enhancer,
@@ -878,6 +907,7 @@ def process_video(
         skip_nonswap_frame=skip_nonswap_frame,
         use_many_faces=use_many_faces,
         keep_fps=keep_fps,
+        source_paths=source_paths,
     )
     code, log_text = run_roop(
         cmd,
@@ -892,6 +922,7 @@ def process_video(
 
 def process_batch_videos(
     head_image_fp,
+    extra_head_files,
     target_video_files,
     output_folder,
     auto_archive_input,
@@ -903,13 +934,14 @@ def process_batch_videos(
     threads,
     progress=gr.Progress(),
 ):
-    if not head_image_fp:
+    source_paths = collect_source_images(head_image_fp, extra_head_files)
+    if not source_paths:
         raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
     if not target_video_files:
         raise gr.Error("请至少上传一个目标视频")
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    head_stem = Path(head_image_fp).stem
+    head_stem = Path(source_paths[0]).stem + (f"_avg{len(source_paths)}" if len(source_paths) > 1 else "")
     base_out = resolve_output_dir(output_folder)
     batch_dir = os.path.join(base_out, f"batch_{head_stem}_{ts}")
     os.makedirs(batch_dir, exist_ok=True)
@@ -917,7 +949,7 @@ def process_batch_videos(
     video_paths = [f if isinstance(f, str) else f.name for f in target_video_files]
     total = len(video_paths)
     succeeded_files = []
-    logs = [f"开始批量处理：共 {total} 个视频，人物={os.path.basename(head_image_fp)}，目录={os.path.relpath(batch_dir, OUTPUTS_DIR)}"]
+    logs = [f"开始批量处理：共 {total} 个视频，参考人脸={len(source_paths)}张，目录={os.path.relpath(batch_dir, OUTPUTS_DIR)}"]
 
     for idx, vpath in enumerate(video_paths, start=1):
         if auto_archive_input:
@@ -927,7 +959,7 @@ def process_batch_videos(
         output_fp = os.path.join(batch_dir, f"{head_stem}_{target_stem}_swap.mp4")
 
         cmd = build_roop_cmd(
-            head_image_fp=head_image_fp,
+            head_image_fp=source_paths[0],
             target_fp=vpath,
             output_fp=output_fp,
             use_enhancer=use_enhancer,
@@ -936,6 +968,7 @@ def process_batch_videos(
             skip_nonswap_frame=skip_nonswap_frame,
             use_many_faces=use_many_faces,
             keep_fps=keep_fps,
+            source_paths=source_paths,
         )
 
         def make_cb(i=idx, name=vname):
@@ -1173,6 +1206,7 @@ def preview_single_input(file_obj):
 
 def process_single_media(
     head_image_fp,
+    extra_head_files,
     target_file_obj,
     output_folder,
     auto_archive_input,
@@ -1184,7 +1218,7 @@ def process_single_media(
     threads,
     progress=gr.Progress(),
 ):
-    if not head_image_fp:
+    if not collect_source_images(head_image_fp, extra_head_files):
         raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
     if not target_file_obj:
         raise gr.Error("请先上传目标图片或视频")
@@ -1197,6 +1231,7 @@ def process_single_media(
     if ext in IMAGE_EXTS:
         out_fp, log_txt, topbar = process_image(
             head_image_fp=head_image_fp,
+            extra_head_files=extra_head_files,
             target_image_fp=target_fp,
             output_folder=output_folder,
             auto_archive_input=auto_archive_input,
@@ -1216,6 +1251,7 @@ def process_single_media(
     if ext in VIDEO_EXTS:
         out_fp, log_txt, topbar = process_video(
             head_image_fp=head_image_fp,
+            extra_head_files=extra_head_files,
             target_video_fp=target_fp,
             output_folder=output_folder,
             auto_archive_input=auto_archive_input,
@@ -1325,6 +1361,14 @@ def build_demo():
                         scale=4,
                     )
                     btn_refresh_head = gr.Button("🔄", variant="secondary", scale=1, min_width=40)
+
+                with gr.Accordion("🧬 多图平均脸融合 (Norm Embedding)", open=False):
+                    extra_head_files = gr.File(
+                        show_label=False,
+                        file_count="multiple",
+                        file_types=["image"],
+                    )
+                    multi_head_status = gr.Markdown(render_multi_head_status(default_head_val, None))
 
                 with gr.Accordion("💾 保存当前头像到人物库", open=False):
                     character_name = gr.Textbox(
@@ -1490,6 +1534,16 @@ def build_demo():
             outputs=[btn_monitor_pill, telemetry_card],
         )
 
+        head_image_fp.change(
+            render_multi_head_status,
+            inputs=[head_image_fp, extra_head_files],
+            outputs=[multi_head_status],
+        )
+        extra_head_files.change(
+            render_multi_head_status,
+            inputs=[head_image_fp, extra_head_files],
+            outputs=[multi_head_status],
+        )
         dropdown.change(on_dropdown_select, inputs=[dropdown], outputs=[dropdown, head_image_fp])
         btn_save_head.click(
             save_head_to_library,
@@ -1510,6 +1564,7 @@ def build_demo():
             process_single_media,
             inputs=[
                 head_image_fp,
+                extra_head_files,
                 single_target_file,
                 output_folder_dropdown,
                 auto_archive_checkbox,
@@ -1526,6 +1581,7 @@ def build_demo():
             process_batch_videos,
             inputs=[
                 head_image_fp,
+                extra_head_files,
                 batch_videos_input,
                 output_folder_dropdown,
                 auto_archive_checkbox,

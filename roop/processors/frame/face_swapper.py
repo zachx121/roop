@@ -7,7 +7,7 @@ import numpy as np
 import roop.globals
 import roop.processors.frame.core
 from roop.core import update_status
-from roop.face_analyser import get_one_face, get_many_faces, find_similar_face
+from roop.face_analyser import get_one_face, get_many_faces, find_similar_face, get_average_face
 from roop.face_reference import get_face_reference, set_face_reference, clear_face_reference
 from roop.typing import Face, Frame
 from roop.utilities import conditional_download, resolve_relative_path, is_image, is_video
@@ -40,11 +40,21 @@ def pre_check() -> bool:
     return True
 
 
+def _get_active_source_paths(fallback_source_path: str = None) -> List[str]:
+    paths = [p for p in (roop.globals.source_paths or []) if p]
+    if not paths and fallback_source_path:
+        paths = [fallback_source_path]
+    elif not paths and roop.globals.source_path:
+        paths = [roop.globals.source_path]
+    return paths
+
+
 def pre_start() -> bool:
-    if not is_image(roop.globals.source_path):
+    source_paths = _get_active_source_paths()
+    if not source_paths or not any(is_image(p) for p in source_paths):
         update_status('Select an image for source path.', NAME)
         return False
-    elif not get_one_face(cv2.imread(roop.globals.source_path)):
+    elif not get_average_face(source_paths):
         update_status('No face in source path detected.', NAME)
         return False
     if not is_image(roop.globals.target_path) and not is_video(roop.globals.target_path):
@@ -79,7 +89,7 @@ def process_frame(source_face: Face, reference_face: Face, temp_frame: Frame) ->
 
 
 def process_frames(source_path: str, temp_frame_paths: List[str], update: Callable[[], None]) -> None:
-    source_face = get_one_face(cv2.imread(source_path))
+    source_face = get_average_face(_get_active_source_paths(source_path))
     reference_face = None if roop.globals.many_faces else get_face_reference()
     nonswap_frame_paths = []
     for temp_frame_path in temp_frame_paths:
@@ -106,7 +116,7 @@ def process_frames(source_path: str, temp_frame_paths: List[str], update: Callab
 
 
 def process_image(source_path: str, target_path: str, output_path: str) -> None:
-    source_face = get_one_face(cv2.imread(source_path))
+    source_face = get_average_face(_get_active_source_paths(source_path))
     target_frame = cv2.imread(target_path)
     reference_face = None if roop.globals.many_faces else get_one_face(target_frame,
                                                                        roop.globals.reference_face_position)
