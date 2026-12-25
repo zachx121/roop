@@ -47,6 +47,8 @@
     // Drag reorder state
     draggedJobId: null,
     uploading: false,
+    prevQueueActiveCount: null,
+    notifyEnabled: false,
   };
 
   // ── DOM Shortcuts ───────────────────────────────────────────────────────
@@ -1255,6 +1257,28 @@
     }
   }
 
+  function sendQueueAllDoneNotification(queueData) {
+    if (!state.notifyEnabled) return;
+    if (typeof window.Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const doneCnt = queueData.done_count || 0;
+    const failedCnt = (queueData.jobs || []).filter((j) => j.status === 'failed').length;
+    const body = failedCnt > 0
+      ? `队列已全部结束：24h 内完成 ${doneCnt} 个，未完成 ${failedCnt} 个。点击查看结果。`
+      : `全部任务已执行完成（24h 内共完成 ${doneCnt} 个）。点击回到工作台查看产物。`;
+    try {
+      const n = new Notification('Roop Studio · 全部任务已完成', {
+        body,
+        tag: 'roop-studio-queue-done',
+      });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+    } catch (_) {
+      // ignore Notification constructor errors
+    }
+  }
+
   async function loadQueue() {
     try {
       const data = await apiJson('/api/queue');
@@ -1276,6 +1300,12 @@
         }
         state.notifiedJobStates.set(j.id, j.status);
       }
+
+      const activeNow = (data.running_count || 0) + (data.pending_count || 0);
+      if (state.prevQueueActiveCount !== null && state.prevQueueActiveCount > 0 && activeNow === 0) {
+        sendQueueAllDoneNotification(data);
+      }
+      state.prevQueueActiveCount = activeNow;
 
       state.queue = data;
       renderQueue();
@@ -1452,6 +1482,7 @@
       }
       if (res.queue) {
         state.queue = res.queue;
+        state.prevQueueActiveCount = (res.queue.running_count || 0) + (res.queue.pending_count || 0);
         for (const j of res.queue.jobs || []) {
           state.notifiedJobStates.set(j.id, j.status);
         }
@@ -1807,6 +1838,45 @@
     });
 
     // Queue Popover actions & HTML5 Drag-and-Drop Reorder
+    const notifyChk = $('#opt-queue-notify');
+    if (notifyChk) {
+      const savedPref = localStorage.getItem('roop_queue_notify') === '1';
+      if (savedPref && typeof window.Notification !== 'undefined' && Notification.permission === 'granted') {
+        state.notifyEnabled = true;
+        notifyChk.checked = true;
+      }
+      notifyChk.addEventListener('change', async () => {
+        if (!notifyChk.checked) {
+          state.notifyEnabled = false;
+          localStorage.setItem('roop_queue_notify', '0');
+          return;
+        }
+        if (typeof window.Notification === 'undefined') {
+          notifyChk.checked = false;
+          showToast('当前浏览器不支持系统通知', 'warning', '通知不可用');
+          return;
+        }
+        let perm = Notification.permission;
+        if (perm === 'default') {
+          try {
+            perm = await Notification.requestPermission();
+          } catch (_) {
+            perm = 'denied';
+          }
+        }
+        if (perm === 'granted') {
+          state.notifyEnabled = true;
+          localStorage.setItem('roop_queue_notify', '1');
+          showToast('队列全部执行完成后将通过浏览器发送通知', 'success', '已开启完成通知');
+        } else {
+          state.notifyEnabled = false;
+          notifyChk.checked = false;
+          localStorage.setItem('roop_queue_notify', '0');
+          showToast('浏览器未授予通知权限，请在地址栏左侧网站设置中允许通知', 'warning', '通知权限被拒绝');
+        }
+      });
+    }
+
     $('#btn-queue-clear').addEventListener('click', () => queueAction('clear_finished'));
     $('#btn-queue-cancel-all').addEventListener('click', () => queueAction('cancel_all'));
     $('#btn-queue-zip').addEventListener('click', async () => {
