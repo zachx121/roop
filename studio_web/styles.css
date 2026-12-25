@@ -799,6 +799,18 @@ html, body {
   background: var(--indigo-soft);
 }
 
+#acc-multi-head.drag-over {
+  border-color: var(--indigo);
+  background: var(--indigo-soft);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.14);
+}
+
+#acc-multi-head.drag-over .btn-dashed {
+  border-color: var(--indigo);
+  background: #ffffff;
+  color: var(--indigo);
+}
+
 .head-preview-box.has-image:hover {
   background: #0f172a;
 }

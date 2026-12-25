@@ -1673,12 +1673,34 @@
       }
     });
 
-    // Multi-head Norm Embedding
+    // Multi-head Norm Embedding (click + drag-and-drop on entire accordion)
     $('#btn-add-extra-heads').addEventListener('click', () => $('#extra-heads-input').click());
     $('#extra-heads-input').addEventListener('change', (e) => {
       handleExtraHeadsUpload(e.target.files);
       e.target.value = '';
     });
+    const multiAcc = $('#acc-multi-head');
+    if (multiAcc) {
+      multiAcc.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        multiAcc.classList.add('drag-over');
+        if (!multiAcc.open) multiAcc.open = true;
+      });
+      multiAcc.addEventListener('dragleave', (e) => {
+        if (!multiAcc.contains(e.relatedTarget)) {
+          multiAcc.classList.remove('drag-over');
+        }
+      });
+      multiAcc.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        multiAcc.classList.remove('drag-over');
+        if (e.dataTransfer?.files?.length) {
+          handleExtraHeadsUpload(e.dataTransfer.files);
+        }
+      });
+    }
     $('#extra-heads-list').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-remove-extra]');
       if (!btn) return;
