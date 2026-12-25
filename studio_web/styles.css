@@ -862,6 +862,7 @@ html, body {
   border-radius: 10px;
   background: var(--bg-subtle);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .sb-acc-summary {
