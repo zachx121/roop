@@ -128,6 +128,79 @@ def format_mtime(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
+def companion_emb_path(img_path: str) -> str:
+    root, _ = os.path.splitext(img_path)
+    return root + ".emb.json"
+
+
+def read_norm_meta(img_path: str) -> Optional[Dict]:
+    ep = companion_emb_path(img_path)
+    if not os.path.isfile(ep):
+        return None
+    try:
+        with open(ep, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+        if isinstance(data.get("embedding"), list):
+            return {
+                "is_norm": True,
+                "norm_count": int(data.get("count") or len(data.get("sources") or []) or 1),
+                "avg_similarity": data.get("avg_similarity"),
+                "norm_sources": data.get("sources") or [],
+            }
+    except Exception:
+        pass
+    return None
+
+
+def build_collage_cover(image_paths: List[str], dst_path: str, size: int = 600) -> None:
+    """Create a clean square collage cover image for a multi-image averaged face asset."""
+    valid = [p for p in image_paths if os.path.isfile(p)]
+    if not valid:
+        raise ValueError("没有可用的图片生成封面")
+    if Image is None or ImageOps is None:
+        shutil.copy2(valid[0], dst_path)
+        return
+
+    imgs = []
+    try:
+        for p in valid[:4]:
+            im = Image.open(p)
+            im = ImageOps.exif_transpose(im)
+            if im.mode != "RGB":
+                im = im.convert("RGB")
+            imgs.append(im)
+
+        canvas = Image.new("RGB", (size, size), (15, 23, 42))
+        gap = 4
+        n = len(imgs)
+        if n == 1:
+            canvas.paste(ImageOps.fit(imgs[0], (size, size), Image.Resampling.LANCZOS), (0, 0))
+        elif n == 2:
+            w = (size - gap) // 2
+            canvas.paste(ImageOps.fit(imgs[0], (w, size), Image.Resampling.LANCZOS), (0, 0))
+            canvas.paste(ImageOps.fit(imgs[1], (size - w - gap, size), Image.Resampling.LANCZOS), (w + gap, 0))
+        elif n == 3:
+            w_left = int(size * 0.56)
+            w_right = size - w_left - gap
+            h_half = (size - gap) // 2
+            canvas.paste(ImageOps.fit(imgs[0], (w_left, size), Image.Resampling.LANCZOS), (0, 0))
+            canvas.paste(ImageOps.fit(imgs[1], (w_right, h_half), Image.Resampling.LANCZOS), (w_left + gap, 0))
+            canvas.paste(ImageOps.fit(imgs[2], (w_right, size - h_half - gap), Image.Resampling.LANCZOS), (w_left + gap, h_half + gap))
+        else:
+            half = (size - gap) // 2
+            coords = [(0, 0), (half + gap, 0), (0, half + gap), (half + gap, half + gap)]
+            for im, (x, y) in zip(imgs[:4], coords):
+                canvas.paste(ImageOps.fit(im, (half, half), Image.Resampling.LANCZOS), (x, y))
+
+        canvas.save(dst_path, format="JPEG", quality=92, optimize=True)
+    finally:
+        for im in imgs:
+            try:
+                im.close()
+            except Exception:
+                pass
+
+
 def build_file_url(category: str, rel_path: str, download: bool = False, thumb: bool = False) -> str:
     encoded = urllib.parse.quote(rel_path.replace("\\", "/"), safe="/")
     params = []
@@ -616,6 +689,7 @@ class StudioContext:
 
                 if q_low and q_low not in fname.lower() and q_low not in rel_dir.lower() and q_low not in source_head.lower():
                     continue
+                norm_meta = read_norm_meta(full_p) if category == "heads" else None
                 kind = classify_ext(ext)
                 items.append({
                     "category": category,
@@ -634,6 +708,10 @@ class StudioContext:
                     "source_head": source_head,
                     "source_count": source_count,
                     "source_head_thumb": source_head_thumb,
+                    "is_norm": bool(norm_meta),
+                    "norm_count": norm_meta["norm_count"] if norm_meta else 0,
+                    "avg_similarity": norm_meta["avg_similarity"] if norm_meta else None,
+                    "norm_sources": norm_meta["norm_sources"] if norm_meta else [],
                 })
         items.sort(key=lambda x: x["mtime"], reverse=True)
         return items
@@ -966,6 +1044,9 @@ class StudioContext:
                 stem, ext = os.path.splitext(os.path.basename(src))
                 dst = os.path.join(dest_dir, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
             shutil.move(src, dst)
+            src_emb = companion_emb_path(src)
+            if os.path.isfile(src_emb):
+                shutil.move(src_emb, companion_emb_path(dst))
             self.asset_db.move_file(src, dst, category, base)
             moved += 1
         return moved
@@ -990,6 +1071,9 @@ class StudioContext:
             raise ValueError(f"同名文件已存在：{cleaned}")
         if os.path.abspath(dst) != os.path.abspath(src):
             os.rename(src, dst)
+            src_emb = companion_emb_path(src)
+            if os.path.isfile(src_emb):
+                os.rename(src_emb, companion_emb_path(dst))
             self.asset_db.move_file(src, dst, category, base)
         return os.path.relpath(dst, base).replace("\\", "/")
 
@@ -1004,6 +1088,12 @@ class StudioContext:
             src = self.resolve_asset_path(category, rel)
             if src and os.path.isfile(src):
                 os.remove(src)
+                src_emb = companion_emb_path(src)
+                if os.path.isfile(src_emb):
+                    try:
+                        os.remove(src_emb)
+                    except OSError:
+                        pass
                 self.asset_db.remove_file(src)
                 deleted += 1
         return deleted
@@ -1097,6 +1187,100 @@ class StudioContext:
             "thumb_url": build_file_url("heads", new_rel, thumb=True),
         }
 
+    def save_norm_head(self, source_refs: List[Dict], name: str = "") -> Dict:
+        """Compute L2-normalized averaged face embedding from multiple images and persist as a reusable head asset."""
+        source_paths: List[str] = []
+        source_rels: List[str] = []
+        for ref in source_refs or []:
+            if not isinstance(ref, dict):
+                continue
+            cat = str(ref.get("category") or "heads")
+            rel = str(ref.get("rel_path") or "")
+            fp = self.resolve_asset_path(cat, rel)
+            if fp and os.path.isfile(fp) and fp not in source_paths:
+                source_paths.append(fp)
+                source_rels.append(f"{cat}/{rel}")
+
+        if len(source_paths) < 2:
+            raise ValueError("请至少选择 2 张人脸参考图（如正脸 + 左右 30° 侧脸）再生成平均脸资产")
+
+        today = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+        default_base = f"{Path(source_paths[0]).stem}_norm_{today}"
+        safe_name = sanitize_name(name or default_base, fallback=default_base)
+        if safe_name.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            safe_name = Path(safe_name).stem
+
+        # Run embedding extraction in a short-lived subprocess so Studio server never holds GPU VRAM
+        helper_code = (
+            "import json, sys\n"
+            "import roop.globals\n"
+            "from roop.face_analyser import compute_average_embedding_stats\n"
+            "provider = sys.argv[1]\n"
+            "paths = sys.argv[2:]\n"
+            "roop.globals.execution_providers = ['CUDAExecutionProvider'] if provider == 'cuda' else ['CPUExecutionProvider']\n"
+            "face, details, mean_cos = compute_average_embedding_stats(paths)\n"
+            "if face is None:\n"
+            "    print(json.dumps({'ok': False, 'error': '未在所选参考图中检测到有效人脸'}))\n"
+            "    sys.exit(0)\n"
+            "print('__NORM_RESULT__' + json.dumps({\n"
+            "    'ok': True,\n"
+            "    'embedding': [float(x) for x in face.normed_embedding.tolist()],\n"
+            "    'details': details,\n"
+            "    'mean_cos': round(float(mean_cos), 4),\n"
+            "    'count': len(details),\n"
+            "}))\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", helper_code, self.provider, *source_paths],
+            cwd=SCRIPT_DIR,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        result_line = None
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("__NORM_RESULT__"):
+                result_line = line[len("__NORM_RESULT__"):]
+        if not result_line:
+            err_tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip().splitlines()
+            raise ValueError(f"计算平均脸向量失败: {err_tail[-1] if err_tail else f'exit={proc.returncode}'}")
+
+        res_data = json.loads(result_line)
+        if not res_data.get("ok"):
+            raise ValueError(res_data.get("error") or "计算平均脸向量失败")
+
+        dst_jpg = os.path.join(self.heads_dir, f"{safe_name}.jpg")
+        dst_emb = companion_emb_path(dst_jpg)
+        build_collage_cover(source_paths, dst_jpg, size=600)
+
+        emb_payload = {
+            "version": 1,
+            "name": safe_name,
+            "created_at": datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S (UTC+8)"),
+            "count": res_data["count"],
+            "avg_similarity": res_data["mean_cos"],
+            "similarities": res_data["details"],
+            "sources": source_rels,
+            "embedding": res_data["embedding"],
+        }
+        with open(dst_emb, "w", encoding="utf-8") as fp:
+            json.dump(emb_payload, fp, ensure_ascii=False)
+
+        self.asset_db.register_file(dst_jpg, "heads", self.heads_dir)
+        new_rel = os.path.relpath(dst_jpg, self.heads_dir).replace("\\", "/")
+        return {
+            "category": "heads",
+            "rel_path": new_rel,
+            "name": os.path.basename(dst_jpg),
+            "url": build_file_url("heads", new_rel),
+            "thumb_url": build_file_url("heads", new_rel, thumb=True),
+            "is_norm": True,
+            "norm_count": res_data["count"],
+            "avg_similarity": res_data["mean_cos"],
+            "similarities": res_data["details"],
+            "norm_sources": source_rels,
+        }
+
     # -- FIFO Job Queue Manager ---------------------------------------------
 
     def _stage_copy(self, src_fp: str, job_dir: str, prefix: str) -> str:
@@ -1104,6 +1288,11 @@ class StudioContext:
         dst = os.path.join(job_dir, f"{prefix}{os.path.basename(src_fp)}")
         if os.path.abspath(src_fp) != os.path.abspath(dst):
             shutil.copy2(src_fp, dst)
+        src_emb = companion_emb_path(src_fp)
+        if os.path.isfile(src_emb):
+            dst_emb = companion_emb_path(dst)
+            if os.path.abspath(src_emb) != os.path.abspath(dst_emb):
+                shutil.copy2(src_emb, dst_emb)
         return dst
 
     def enqueue_jobs(self, payload: Dict) -> Dict:
@@ -1789,6 +1978,14 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     category=str(body.get("category") or "heads"),
                     rel_path=str(body.get("rel_path") or ""),
                     character_name=str(body.get("name") or ""),
+                )
+                self._send_json({"ok": True, "head": saved, "heads": self.ctx.list_heads()})
+                return
+
+            if path == "/api/heads/save-norm":
+                saved = self.ctx.save_norm_head(
+                    source_refs=list(body.get("sources") or []),
+                    name=str(body.get("name") or ""),
                 )
                 self._send_json({"ok": True, "head": saved, "heads": self.ctx.list_heads()})
                 return

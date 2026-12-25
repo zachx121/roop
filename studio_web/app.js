@@ -341,7 +341,12 @@
       sel.innerHTML = '<option value="">暂无已保存人物，请点击上方上传</option>';
     } else {
       sel.innerHTML = state.heads
-        .map((h) => `<option value="${escHtml(h.rel_path)}">${escHtml(h.rel_path)}</option>`)
+        .map((h) => {
+          const label = h.is_norm
+            ? `🧬 ${h.rel_path} (${h.norm_count || 2}图平均)`
+            : h.rel_path;
+          return `<option value="${escHtml(h.rel_path)}">${escHtml(label)}</option>`;
+        })
         .join('');
     }
 
@@ -370,16 +375,38 @@
     renderExtraHeads();
   }
 
+  function defaultNormAssetName() {
+    const raw = (state.selectedHead?.name || 'AI').replace(/\.[^.]+$/, '');
+    const clean = raw.replace(/_norm_\d{8}$/i, '');
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const ymd = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+    return `${clean}_norm_${ymd}`;
+  }
+
   function renderExtraHeads() {
     const list = $('#extra-heads-list');
     const badge = $('#multi-head-badge');
+    const normRow = $('#save-norm-row');
+    const normInput = $('#save-norm-name');
     const total = (state.selectedHead ? 1 : 0) + state.extraHeads.length;
     if (total > 1) {
       badge.textContent = `融合 ${total} 图`;
       badge.className = 'badge badge-emerald';
+    } else if (state.selectedHead?.is_norm) {
+      badge.textContent = `已融合 ${state.selectedHead.norm_count || 2} 图`;
+      badge.className = 'badge badge-emerald';
     } else {
       badge.textContent = '单图';
       badge.className = 'badge badge-indigo';
+    }
+
+    if (normRow) {
+      const canSave = total >= 2;
+      normRow.classList.toggle('hidden', !canSave);
+      if (canSave && normInput && !normInput.value.trim()) {
+        normInput.value = defaultNormAssetName();
+      }
     }
 
     if (!state.extraHeads.length) {
@@ -1041,11 +1068,12 @@
         mediaHtml = '<span style="color:#94a3b8;font-weight:700;font-size:13px;">ZIP</span>';
       }
 
+      const extTag = it.is_norm ? `NORM·${it.norm_count || 2}` : (it.ext || 'FILE');
       return `
         <div class="asset-card ${isActive ? 'active' : ''} ${isChecked ? 'selected' : ''}" data-asset-rel="${escHtml(it.rel_path)}">
           <div class="asset-thumb">
             <input type="checkbox" class="asset-check" data-check-rel="${escHtml(it.rel_path)}" ${isChecked ? 'checked' : ''} aria-label="选择 ${escHtml(it.name)}" />
-            <span class="asset-ext">${escHtml(it.ext || 'FILE')}</span>
+            <span class="asset-ext">${escHtml(extTag)}</span>
             ${mediaHtml}
           </div>
           <div class="asset-info">
@@ -1170,7 +1198,10 @@
     $('#insp-name').textContent = item.name;
     const srcHeadEl = $('#insp-source-head');
     if (srcHeadEl) {
-      if (item.source_head) {
+      if (item.is_norm) {
+        const simTxt = typeof item.avg_similarity === 'number' ? ` · 相似度 ${item.avg_similarity.toFixed(3)}` : '';
+        srcHeadEl.textContent = `融合向量 (${item.norm_count || 2}图${simTxt})`;
+      } else if (item.source_head) {
         srcHeadEl.textContent = item.source_count > 1
           ? `${item.source_head} (平均${item.source_count}图)`
           : item.source_head;
@@ -1611,6 +1642,47 @@
       if (!Number.isNaN(idx)) {
         state.extraHeads.splice(idx, 1);
         renderExtraHeads();
+      }
+    });
+
+    $('#btn-save-norm-head')?.addEventListener('click', async () => {
+      if (!state.selectedHead || !state.extraHeads.length) {
+        showToast('请先选定主头像并添加至少 1 张附加参考图', 'warning', '参考图不足');
+        return;
+      }
+      const btn = $('#btn-save-norm-head');
+      const nameInput = $('#save-norm-name');
+      const assetName = (nameInput?.value || '').trim() || defaultNormAssetName();
+      const sources = [
+        { category: state.selectedHead.category, rel_path: state.selectedHead.rel_path },
+        ...state.extraHeads.map((h) => ({ category: h.category, rel_path: h.rel_path })),
+      ];
+      btn.disabled = true;
+      const oldLabel = btn.textContent;
+      btn.textContent = '计算中...';
+      try {
+        const res = await apiJson('/api/heads/save-norm', {
+          method: 'POST',
+          body: JSON.stringify({ sources, name: assetName }),
+        });
+        state.heads = res.heads || state.heads;
+        state.selectedHead = res.head;
+        state.extraHeads = [];
+        if (nameInput) nameInput.value = '';
+        renderHeads();
+        loadStatus();
+        const sims = res.head?.similarities || [];
+        const meanCos = res.head?.avg_similarity;
+        const lowOnes = sims.filter((s) => s.cosine < 0.65).map((s) => `${s.name}(${s.cosine.toFixed(2)})`);
+        const msg = lowOnes.length
+          ? `已保存 ${res.head.name}（均值 ${meanCos?.toFixed(3)}），注意偏低参考图：${lowOnes.join(', ')}`
+          : `已保存 ${res.head.name}（${res.head.norm_count} 图融合，平均余弦相似度 ${meanCos?.toFixed(3)}），已自动设为当前人物`;
+        showToast(msg, lowOnes.length ? 'warning' : 'success', '平均脸资产已生成', 6000);
+      } catch (err) {
+        showToast(err.message, 'error', '保存平均脸失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldLabel;
       }
     });
 
