@@ -923,7 +923,7 @@ def process_video(
 def process_batch_videos(
     head_image_fp,
     extra_head_files,
-    target_video_files,
+    target_media_files,
     output_folder,
     auto_archive_input,
     use_enhancer,
@@ -937,8 +937,8 @@ def process_batch_videos(
     source_paths = collect_source_images(head_image_fp, extra_head_files)
     if not source_paths:
         raise gr.Error("请先在左侧上传或选择一个 AI 人物头像")
-    if not target_video_files:
-        raise gr.Error("请至少上传一个目标视频")
+    if not target_media_files:
+        raise gr.Error("请至少上传一个目标图片或视频")
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     head_stem = Path(source_paths[0]).stem + (f"_avg{len(source_paths)}" if len(source_paths) > 1 else "")
@@ -946,43 +946,64 @@ def process_batch_videos(
     batch_dir = os.path.join(base_out, f"batch_{head_stem}_{ts}")
     os.makedirs(batch_dir, exist_ok=True)
 
-    video_paths = [f if isinstance(f, str) else f.name for f in target_video_files]
-    total = len(video_paths)
+    media_paths = [f if isinstance(f, str) else f.name for f in target_media_files]
+    total = len(media_paths)
     succeeded_files = []
-    logs = [f"开始批量处理：共 {total} 个视频，参考人脸={len(source_paths)}张，目录={os.path.relpath(batch_dir, OUTPUTS_DIR)}"]
+    logs = [f"开始批量处理：共 {total} 个文件（图/视频自动识别），参考人脸={len(source_paths)}张，目录={os.path.relpath(batch_dir, OUTPUTS_DIR)}"]
 
-    for idx, vpath in enumerate(video_paths, start=1):
+    for idx, mpath in enumerate(media_paths, start=1):
         if auto_archive_input:
-            archive_uploaded_input(vpath)
-        vname = os.path.basename(vpath)
-        target_stem = Path(vpath).stem
-        output_fp = os.path.join(batch_dir, f"{head_stem}_{target_stem}_swap.mp4")
+            archive_uploaded_input(mpath)
+        mname = os.path.basename(mpath)
+        ext = Path(mpath).suffix.lower()
+        target_stem = Path(mpath).stem
 
-        cmd = build_roop_cmd(
-            head_image_fp=source_paths[0],
-            target_fp=vpath,
-            output_fp=output_fp,
-            use_enhancer=use_enhancer,
-            face_sim_dist=face_sim_dist,
-            threads=threads,
-            skip_nonswap_frame=skip_nonswap_frame,
-            use_many_faces=use_many_faces,
-            keep_fps=keep_fps,
-            source_paths=source_paths,
-        )
+        if ext in IMAGE_EXTS:
+            kind_label = "图片"
+            output_fp = os.path.join(batch_dir, f"{head_stem}_{target_stem}_swap.jpeg")
+            cmd = build_roop_cmd(
+                head_image_fp=source_paths[0],
+                target_fp=mpath,
+                output_fp=output_fp,
+                use_enhancer=use_enhancer,
+                face_sim_dist=face_sim_dist,
+                threads=threads,
+                skip_nonswap_frame=False,
+                use_many_faces=use_many_faces,
+                keep_fps=False,
+                source_paths=source_paths,
+            )
+        elif ext in VIDEO_EXTS:
+            kind_label = "视频"
+            output_fp = os.path.join(batch_dir, f"{head_stem}_{target_stem}_swap.mp4")
+            cmd = build_roop_cmd(
+                head_image_fp=source_paths[0],
+                target_fp=mpath,
+                output_fp=output_fp,
+                use_enhancer=use_enhancer,
+                face_sim_dist=face_sim_dist,
+                threads=threads,
+                skip_nonswap_frame=skip_nonswap_frame,
+                use_many_faces=use_many_faces,
+                keep_fps=keep_fps,
+                source_paths=source_paths,
+            )
+        else:
+            logs.append(f"[SKIP {idx}/{total}] 不支持的格式: {mname}")
+            continue
 
-        def make_cb(i=idx, name=vname):
+        def make_cb(i=idx, name=mname, kind=kind_label):
             base = (i - 1) / total
             span = 1.0 / total
-            return lambda frac, desc: progress(base + span * frac, desc=f"[视频 {i}/{total}: {name}] {desc}")
+            return lambda frac, desc: progress(base + span * frac, desc=f"[{kind} {i}/{total}: {name}] {desc}")
 
         code, log_text = run_roop(cmd, use_enhancer=use_enhancer, progress_cb=make_cb())
         if code == 0 and os.path.isfile(output_fp):
             succeeded_files.append(output_fp)
-            logs.append(f"[OK {idx}/{total}] {vname} -> {os.path.basename(output_fp)}")
+            logs.append(f"[OK {idx}/{total}] ({kind_label}) {mname} -> {os.path.basename(output_fp)}")
         else:
             tail = log_text.splitlines()[-5:] if log_text else []
-            logs.append(f"[FAIL {idx}/{total}] {vname} (exit={code}) {' | '.join(tail)}")
+            logs.append(f"[FAIL {idx}/{total}] ({kind_label}) {mname} (exit={code}) {' | '.join(tail)}")
 
     progress(1.0, desc="打包结果中...")
     zip_path = None
@@ -1432,22 +1453,22 @@ def build_demo():
                                 with gr.Accordion("📋 运行日志", open=False):
                                     single_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
 
-                    # Tab 2: 批量视频换脸
-                    with gr.Tab("📦 批量视频换脸"):
+                    # Tab 2: 批量换脸（支持多图 / 多视频混合上传）
+                    with gr.Tab("📦 批量换脸（图 / 视频）"):
                         with gr.Row(equal_height=False):
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
-                                gr.Markdown("批量上传动作视频（同一人物）", elem_classes=["card-title"])
+                                gr.Markdown("批量上传目标图片或视频（支持混合上传，自动路由）", elem_classes=["card-title"])
                                 batch_videos_input = gr.File(
                                     show_label=False,
                                     file_count="multiple",
-                                    file_types=["video"],
+                                    file_types=["image", "video"],
                                 )
                                 btn_batch = gr.Button("🚀 开始批量处理（实时进度）", variant="primary", size="lg")
 
                             with gr.Column(scale=1, elem_classes=["panel-card"]):
                                 gr.Markdown("批量产出下载", elem_classes=["card-title"])
                                 batch_zip_output = gr.File(label="一键打包下载 (.zip)")
-                                batch_files_output = gr.Files(label="单个结果视频")
+                                batch_files_output = gr.Files(label="单个结果文件（图 / 视频）")
                         with gr.Accordion("📋 批量处理日志", open=False):
                             batch_log = gr.Textbox(show_label=False, container=False, lines=7, interactive=False)
 
