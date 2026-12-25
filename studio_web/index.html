@@ -46,6 +46,16 @@
 
       <button type="button" id="pill-telemetry" class="top-pill pill-telemetry" aria-expanded="false" aria-controls="popover-telemetry">
         <span id="pill-telemetry-label">⚡ GPU -- · CPU --</span>
+        <span class="autostop-ring-wrap hidden" id="autostop-ring-wrap" aria-label="自动关机倒计时">
+          <svg class="autostop-ring-svg" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+            <circle class="autostop-ring-bg" cx="10" cy="10" r="7.5" fill="none" stroke-width="2.2" />
+            <circle class="autostop-ring-fg" id="autostop-ring-fg" cx="10" cy="10" r="7.5" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="47.12" stroke-dashoffset="0" transform="rotate(-90 10 10)" />
+          </svg>
+          <span class="autostop-tooltip" role="tooltip">
+            <span class="autostop-tt-row"><span class="autostop-tt-k">距自动关机</span><strong class="tabular" id="autostop-tt-rem">--:--:--</strong></span>
+            <span class="autostop-tt-sub tabular" id="autostop-tt-at">预计 --:--:--</span>
+          </span>
+        </span>
         <span class="pill-caret" aria-hidden="true">▾</span>
       </button>
     </div>

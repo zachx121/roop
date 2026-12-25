@@ -236,6 +236,100 @@ html, body {
   color: #ffffff;
 }
 
+/* Auto-shutdown circular countdown ring inside telemetry pill */
+.autostop-ring-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  border-radius: 999px;
+}
+
+.autostop-ring-svg {
+  display: block;
+}
+
+.autostop-ring-bg {
+  stroke: rgba(255, 255, 255, 0.2);
+}
+
+.autostop-ring-fg {
+  stroke: #34d399;
+  transition: stroke-dashoffset 0.6s linear, stroke 0.25s ease;
+}
+
+.autostop-ring-wrap.warn .autostop-ring-fg {
+  stroke: #fbbf24;
+}
+
+.autostop-ring-wrap.danger .autostop-ring-fg {
+  stroke: #fb7185;
+}
+
+.autostop-tooltip {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: -14px;
+  min-width: 178px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.42);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px);
+  visibility: hidden;
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s;
+  z-index: 1200;
+}
+
+.autostop-ring-wrap:hover .autostop-tooltip {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+}
+
+.autostop-tt-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.autostop-tt-k {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.autostop-tt-row strong {
+  color: #34d399;
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
+.autostop-ring-wrap.warn .autostop-tt-row strong {
+  color: #fbbf24;
+}
+
+.autostop-ring-wrap.danger .autostop-tt-row strong {
+  color: #fb7185;
+}
+
+.autostop-tt-sub {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
 .pill-caret {
   font-size: 10px;
   opacity: 0.85;

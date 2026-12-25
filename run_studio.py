@@ -686,6 +686,30 @@ class StudioContext:
             self._thumb_cache[key] = data
         return data
 
+    def get_auto_stop_info(self) -> Optional[Dict]:
+        meta_path = os.environ.get("ROOP_AUTO_STOP_META", "/content/auto_stop_meta.json")
+        if not os.path.isfile(meta_path):
+            return None
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fp:
+                raw = json.load(fp)
+            stop_at = float(raw.get("stop_at", 0))
+            started_at = float(raw.get("started_at", 0))
+            total_sec = float(raw.get("total_seconds") or max(stop_at - started_at, 1.0))
+            if stop_at <= 0:
+                return None
+            now = time.time()
+            remaining = max(0.0, stop_at - now)
+            return {
+                "started_at": started_at,
+                "stop_at": stop_at,
+                "total_seconds": total_sec,
+                "remaining_seconds": round(remaining, 1),
+                "stop_at_str": raw.get("stop_at_str") or "",
+            }
+        except Exception:
+            return None
+
     def status_payload(self) -> Dict:
         heads = self.list_heads()
         n_inputs = len(self.scan_assets("inputs", "all"))
@@ -1622,7 +1646,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/telemetry":
-            self._send_json(self.ctx.telemetry.snapshot(self.ctx.provider, self.ctx.video_encoder))
+            snap = self.ctx.telemetry.snapshot(self.ctx.provider, self.ctx.video_encoder)
+            snap["auto_stop"] = self.ctx.get_auto_stop_info()
+            self._send_json(snap)
             return
 
         if path == "/api/heads":

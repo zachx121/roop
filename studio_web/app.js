@@ -12,6 +12,7 @@
 
     status: null,
     telemetry: null,
+    autoStop: null, // { stopAtMs, totalSec, stopAtStr }
     queue: { active_count: 0, running_count: 0, pending_count: 0, done_count: 0, jobs: [] },
 
     // Left sidebar character config
@@ -789,10 +790,59 @@
     renderStage();
   }
 
+  // ── Render: Auto-Shutdown Circular Countdown Ring ───────────────────────
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 7.5; // ~47.12
+
+  function formatDurationHMS(totalSec) {
+    const s = Math.max(0, Math.floor(totalSec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}h ${pad(m)}m ${pad(sec)}s` : `${pad(m)}m ${pad(sec)}s`;
+  }
+
+  function renderAutoStopRing() {
+    const wrap = $('#autostop-ring-wrap');
+    if (!wrap) return;
+    if (!state.autoStop) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    const { stopAtMs, totalSec, stopAtStr } = state.autoStop;
+    const remSec = Math.max(0, (stopAtMs - Date.now()) / 1000);
+    const ratio = totalSec > 0 ? Math.min(1, Math.max(0, remSec / totalSec)) : 0;
+
+    wrap.classList.remove('hidden');
+    wrap.classList.toggle('danger', remSec <= 600);
+    wrap.classList.toggle('warn', remSec > 600 && remSec <= 1800);
+
+    const fg = $('#autostop-ring-fg');
+    if (fg) {
+      fg.style.strokeDasharray = RING_CIRCUMFERENCE.toFixed(2);
+      fg.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - ratio)).toFixed(2);
+    }
+    const remEl = $('#autostop-tt-rem');
+    if (remEl) remEl.textContent = remSec > 0 ? formatDurationHMS(remSec) : '即将释放';
+    const atEl = $('#autostop-tt-at');
+    if (atEl) atEl.textContent = stopAtStr ? `预计 ${stopAtStr}` : '自动关机已启用';
+  }
+
   // ── Render: Telemetry Pill & 30-Min Dual-Line SVG Chart ─────────────────
   function renderTelemetry() {
     const t = state.telemetry;
     if (!t || !t.latest) return;
+    if (t.auto_stop && typeof t.auto_stop.remaining_seconds === 'number') {
+      state.autoStop = {
+        stopAtMs: Date.now() + t.auto_stop.remaining_seconds * 1000,
+        totalSec: t.auto_stop.total_seconds || 10800,
+        stopAtStr: t.auto_stop.stop_at_str || '',
+      };
+      renderAutoStopRing();
+    } else if (t.auto_stop === null) {
+      state.autoStop = null;
+      renderAutoStopRing();
+    }
     const latest = t.latest;
     const gpuStr = latest.gpu !== null && latest.gpu !== undefined ? `${Math.round(latest.gpu)}%` : 'N/A';
     const cpuStr = `${Math.round(latest.cpu || 0)}%`;
@@ -1985,6 +2035,7 @@
     // Lightweight reactive polling
     setInterval(loadQueue, 2000);
     setInterval(loadTelemetry, 3000);
+    setInterval(renderAutoStopRing, 1000);
   }
 
   document.addEventListener('DOMContentLoaded', init);
