@@ -597,7 +597,7 @@
         <div class="sb-section">
           <div class="field-row">
             <label class="field-label" for="wan-prompt">画面 / 动作提示词 (Prompt)</label>
-            <textarea id="wan-prompt" class="textarea-input" rows="3" placeholder="描述主体动作、镜头运动、光影氛围（英文效果更佳）..."></textarea>
+            <textarea id="wan-prompt" class="textarea-input" rows="2" placeholder="描述主体动作、镜头运动、光影氛围（英文效果更佳）..."></textarea>
           </div>
           <details class="sb-accordion mt-8">
             <summary class="sb-acc-summary">
@@ -643,6 +643,16 @@
               </div>
               <span class="switch">
                 <input type="checkbox" id="wan-opt-lightning" checked />
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="toggle-row hidden" id="wan-preserve-makeup-row" title="追加一轮 4 步原生妆容迁移，保留原发型与头身比，解决仅换五官妆容变淡">
+              <div class="toggle-text">
+                <strong>✨ 开启妆容复刻</strong>
+                <span>锁原发型+浓妆（眼妆/美瞳/泪痣/唇妆）</span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="wan-opt-preserve-makeup" />
                 <span class="slider"></span>
               </span>
             </label>

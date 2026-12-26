@@ -2471,7 +2471,15 @@ html, body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
+}
+
+.create-sidebar .sb-section {
+  padding-bottom: 8px;
+}
+
+.create-sidebar .edit-dropzone {
+  height: 74px;
 }
 
 .wan-offline-banner {
@@ -2510,7 +2518,7 @@ html, body {
 }
 
 .edit-dropzone {
-  height: 86px;
+  height: 72px;
 }
 
 .edit-dropzone .frame-empty {
@@ -2687,6 +2695,11 @@ html, body {
   font-size: 11px;
   text-align: center;
   padding: 6px;
+}
+
+.create-sidebar .textarea-input {
+  min-height: 42px;
+  padding: 6px 9px;
 }
 
 .textarea-input {

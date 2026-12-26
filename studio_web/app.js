@@ -2553,9 +2553,10 @@
     { val: '113', label: '113 帧 (~7 秒)' },
   ];
   const ANIMATE_LENGTH_OPTIONS = [
-    { val: '77', label: '77 帧 (~4.8s 推荐)', selected: true },
-    { val: '113', label: '113 帧 (~7s)' },
-    { val: '149', label: '149 帧 (~9.3s)' },
+    { val: '0', label: '跟随原视频全长 (≤13.8s)', selected: true },
+    { val: '77', label: '77 帧 (~4.8s · 1段极速)' },
+    { val: '149', label: '149 帧 (~9.3s · 2段推荐)' },
+    { val: '221', label: '221 帧 (~13.8s · 3段长舞)' },
   ];
 
   function updateWanAdvBadge() {
@@ -2578,6 +2579,7 @@
     $('#wan-animate-section')?.classList.toggle('hidden', !isAnimate);
     $('#wan-length-row')?.classList.toggle('hidden', !(isI2V || isAnimate));
     $('#wan-batch-row')?.classList.toggle('hidden', !isT2I);
+    $('#wan-preserve-makeup-row')?.classList.toggle('hidden', !isEdit);
     $('#wan-keep-audio-row')?.classList.toggle('hidden', !isAnimate);
     $('#wan-res-preset')?.closest('.param-grid-2')?.classList.toggle('single-col', isEdit);
 
@@ -3466,6 +3468,11 @@
       const pEl = $('#wan-prompt');
       if (pEl) pEl.value = preset.prompt;
 
+      const makeupChk = $('#wan-opt-preserve-makeup');
+      if (makeupChk) {
+        makeupChk.checked = (key === 'bfs_face');
+      }
+
       // Update slot labels & hints so Image 1 / Image 2 roles are crystal clear
       if (Array.isArray(preset.slotLabels)) {
         for (let i = 0; i < 3; i++) {
@@ -3655,6 +3662,7 @@
             showToast('请先上传人物参考图与舞蹈参考视频', 'warning', '缺少参考素材');
             return;
           }
+          const rawLen = parseInt($('#wan-length')?.value, 10);
           endpoint = '/api/wan/generate/animate';
           payload = {
             reference_image: refImg,
@@ -3663,7 +3671,7 @@
             negative_prompt: common.negative_prompt,
             width: common.width,
             height: common.height,
-            length: parseInt($('#wan-length')?.value, 10) || 77,
+            length: Number.isNaN(rawLen) ? 0 : rawLen,
             fps: 16,
             use_lightning: common.use_lightning,
             use_relight: false,
@@ -3680,6 +3688,9 @@
             showToast('请先上传或导入至少 1 张主参考图（图 1）', 'warning', '缺少主参考图');
             return;
           }
+          const preserveMakeup = !!$('#wan-opt-preserve-makeup')?.checked;
+          const isHeadSwap = state.wan.editPreset === 'bfs_head'
+            || state.wan.mountedLoras.some((m) => m.name.toLowerCase().includes('bfs_head'));
           endpoint = '/api/wan/generate/edit';
           payload = {
             image1: img1,
@@ -3690,6 +3701,8 @@
             width: common.width,
             height: common.height,
             use_lightning: common.use_lightning,
+            preserve_makeup: preserveMakeup,
+            makeup_ref_slot: isHeadSwap ? 2 : 1,
             steps: common.steps,
             cfg: common.cfg,
             shift: common.shift,
