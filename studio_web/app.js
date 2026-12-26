@@ -2571,7 +2571,54 @@
     if (shiftEl) {
       shiftEl.value = isI2V ? '5.0' : '3.0';
     }
+    renderWanPackReadiness();
     renderWanLoraStack();
+  }
+
+  function modeToPackId(mode) {
+    if (mode === 'i2v') return 'wan22_i2v';
+    if (mode === 'edit') return 'qwen_image_edit';
+    return 'qwen_image';
+  }
+
+  function isPackReady(packId) {
+    const mr = state.wan.health?.models_ready;
+    if (!mr || typeof mr !== 'object') return true;
+    if (packId === 'qwen_image_edit') {
+      if (typeof mr.qwen_image_edit === 'boolean') return mr.qwen_image_edit;
+      if (typeof mr.qwen_edit === 'boolean') return mr.qwen_edit;
+      return true;
+    }
+    if (typeof mr[packId] === 'boolean') return mr[packId];
+    return true;
+  }
+
+  function renderWanPackReadiness() {
+    const online = !!state.wan.online;
+    const dotMap = {
+      i2v: ['#wan-dot-i2v', 'wan22_i2v'],
+      t2i: ['#wan-dot-t2i', 'qwen_image'],
+      edit: ['#wan-dot-edit', 'qwen_image_edit'],
+    };
+    for (const [, [sel, pack]] of Object.entries(dotMap)) {
+      const dot = $(sel);
+      if (dot) dot.classList.toggle('hidden', !online || isPackReady(pack));
+    }
+
+    const notice = $('#wan-pack-notice');
+    if (!notice) return;
+    const curPack = modeToPackId(state.wan.mode);
+    const missing = online && !isPackReady(curPack);
+    notice.classList.toggle('hidden', !missing);
+    if (missing) {
+      const nameMap = {
+        wan22_i2v: 'Wan 2.2 视频底模未预载 · 点生成自动补拉',
+        qwen_image: 'Qwen 文生图底模未预载 · 点生成自动补拉',
+        qwen_image_edit: 'Qwen-Edit 底模未预载 · 点生成自动补拉',
+      };
+      const txt = $('#wan-pack-notice-text');
+      if (txt) txt.textContent = nameMap[curPack] || '底模未预载 · 点生成自动补拉';
+    }
   }
 
   function renderWanEditSlots() {
@@ -2712,9 +2759,11 @@
       if (online && (alsoLoadLoras || !state.wan.loras.length)) {
         await loadWanLoras();
       }
+      renderWanPackReadiness();
       renderAssetInspector();
     } catch (_) {
       state.wan.online = false;
+      renderWanPackReadiness();
     }
   }
 
@@ -3282,7 +3331,40 @@
       if (state.wan.mountedLoras[idx]) state.wan.mountedLoras[idx].target = sel.value;
     });
 
-    // Submit T2I / I2V
+    // Manual one-click model pack download for unpreloaded modes
+    $('#btn-wan-pack-dl')?.addEventListener('click', async () => {
+      if (!state.wan.online) {
+        showToast('Wan Studio 后端当前离线', 'warning', '引擎离线');
+        return;
+      }
+      const packId = modeToPackId(state.wan.mode);
+      const btn = $('#btn-wan-pack-dl');
+      btn.disabled = true;
+      const oldText = btn.textContent;
+      btn.textContent = '启动中...';
+      try {
+        const res = await apiJson('/api/wan/models/download-pack', {
+          method: 'POST',
+          body: JSON.stringify({ pack_id: packId }),
+        });
+        const cnt = Array.isArray(res.tasks) ? res.tasks.length : 0;
+        showToast(
+          res.message || (cnt ? `已在后台开始补拉底模（${cnt} 个文件），可在右上角「执行中」查看进度` : '该模式底模已在下载或已就绪'),
+          'info',
+          '底模后台补拉中',
+          5000,
+        );
+        await loadQueue();
+        setOpenPopover('queue');
+      } catch (err) {
+        showToast(err.message, 'error', '触发补拉失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    });
+
+    // Submit T2I / I2V / Edit (with auto_downloading lazy-pack support)
     $('#btn-wan-generate')?.addEventListener('click', async () => {
       if (!state.wan.online) {
         showToast('Wan Studio 后端当前离线，无法提交任务', 'warning', '引擎离线');
@@ -3312,54 +3394,67 @@
       const btn = $('#btn-wan-generate');
       btn.disabled = true;
       try {
-        let res;
+        let endpoint = '/api/wan/generate/t2i';
+        let payload = {
+          ...common,
+          batch_size: parseInt($('#wan-batch-size')?.value, 10) || 1,
+        };
         if (state.wan.mode === 'i2v') {
           if (!state.wan.startFrame?.filename) {
             showToast('请先上传一张首帧参考图', 'warning', '缺少首帧图');
             return;
           }
-          res = await apiJson('/api/wan/generate/i2v', {
-            method: 'POST',
-            body: JSON.stringify({
-              ...common,
-              start_image: state.wan.startFrame.filename,
-              end_image: state.wan.endFrame?.filename || null,
-              length: parseInt($('#wan-length')?.value, 10) || 81,
-              fps: 16,
-            }),
-          });
+          endpoint = '/api/wan/generate/i2v';
+          payload = {
+            ...common,
+            start_image: state.wan.startFrame.filename,
+            end_image: state.wan.endFrame?.filename || null,
+            length: parseInt($('#wan-length')?.value, 10) || 81,
+            fps: 16,
+          };
         } else if (state.wan.mode === 'edit') {
           const img1 = state.wan.editImages[0]?.filename;
           if (!img1) {
             showToast('请先上传或导入至少 1 张主参考图（图 1）', 'warning', '缺少主参考图');
             return;
           }
-          res = await apiJson('/api/wan/generate/edit', {
-            method: 'POST',
-            body: JSON.stringify({
-              image1: img1,
-              image2: state.wan.editImages[1]?.filename || null,
-              image3: state.wan.editImages[2]?.filename || null,
-              prompt: common.prompt,
-              negative_prompt: common.negative_prompt,
-              width: common.width,
-              height: common.height,
-              use_lightning: common.use_lightning,
-              steps: common.steps,
-              cfg: common.cfg,
-              shift: common.shift,
-              seed: common.seed,
-              loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
-            }),
-          });
-        } else {
-          res = await apiJson('/api/wan/generate/t2i', {
-            method: 'POST',
-            body: JSON.stringify({
-              ...common,
-              batch_size: parseInt($('#wan-batch-size')?.value, 10) || 1,
-            }),
-          });
+          endpoint = '/api/wan/generate/edit';
+          payload = {
+            image1: img1,
+            image2: state.wan.editImages[1]?.filename || null,
+            image3: state.wan.editImages[2]?.filename || null,
+            prompt: common.prompt,
+            negative_prompt: common.negative_prompt,
+            width: common.width,
+            height: common.height,
+            use_lightning: common.use_lightning,
+            steps: common.steps,
+            cfg: common.cfg,
+            shift: common.shift,
+            seed: common.seed,
+            loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
+          };
+        }
+
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const res = await resp.json().catch(() => ({}));
+        if (res && res.auto_downloading === true) {
+          showToast(
+            res.error || '当前模式底模尚未预载，已自动在后台开始补拉，请在右上角「执行中」查看进度',
+            'info',
+            '正在自动补拉底模',
+            5800,
+          );
+          await loadQueue();
+          setOpenPopover('queue');
+          return;
+        }
+        if (!resp.ok || res.ok === false) {
+          throw new Error(res.error || `请求失败 (HTTP ${resp.status})`);
         }
         if (res.job_id) {
           state.wan.activeJobId = res.job_id;

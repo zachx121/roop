@@ -425,9 +425,9 @@
   <div id="view-create" class="view-shell view-create">
     <div class="create-toolbar panel">
       <div class="segmented" id="wan-mode-tabs" role="tablist">
-        <button type="button" class="seg-btn active" data-wan-mode="i2v">🎬 Wan 2.2 视频</button>
-        <button type="button" class="seg-btn" data-wan-mode="t2i">🖼️ Qwen 文生图</button>
-        <button type="button" class="seg-btn" data-wan-mode="edit">🎨 多图换装 / 视图</button>
+        <button type="button" class="seg-btn active" data-wan-mode="i2v">🎬 Wan 2.2 视频 <span class="pack-dot hidden" id="wan-dot-i2v" title="底模未预载，点击生成将自动补拉"></span></button>
+        <button type="button" class="seg-btn" data-wan-mode="t2i">🖼️ Qwen 文生图 <span class="pack-dot hidden" id="wan-dot-t2i" title="底模未预载，点击生成将自动补拉"></span></button>
+        <button type="button" class="seg-btn" data-wan-mode="edit">🎨 多图换装 / 视图 <span class="pack-dot hidden" id="wan-dot-edit" title="底模未预载，点击生成将自动补拉"></span></button>
       </div>
 
       <div class="create-toolbar-right">
@@ -651,6 +651,10 @@
         </details>
 
         <div class="create-submit-bar">
+          <div class="wan-pack-notice hidden" id="wan-pack-notice">
+            <span class="wan-pack-notice-text" id="wan-pack-notice-text">未预载底模 · 点生成自动补拉</span>
+            <button type="button" class="btn-pack-dl" id="btn-wan-pack-dl">一键补拉</button>
+          </div>
           <button type="button" class="btn-primary btn-lg w-full" id="btn-wan-generate">
             <span id="btn-wan-generate-label">✨ 开始生成视频 (Wan 2.2)</span>
           </button>
