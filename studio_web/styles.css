@@ -2582,8 +2582,64 @@ html, body {
   gap: 5px;
 }
 
+.engine-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.eng-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-sec);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+
+.eng-btn:hover {
+  color: var(--text-main);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.eng-btn.active {
+  background: #ffffff;
+  color: var(--indigo);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
 #wan-animate-section .frame-dropzone {
-  height: 86px;
+  height: 66px;
+}
+
+.inline-param-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-param-row .field-label {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.inline-param-row .select-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .animate-tip {

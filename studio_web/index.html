@@ -553,11 +553,16 @@
           </div>
         </div>
 
-        <!-- Wan 2.2 Animate (Reference Image + Driving Dance Video) -->
+        <!-- Motion Transfer (SCAIL-2 / MiniMax-H3 / Wan 2.2 Animate) -->
         <div class="sb-section hidden" id="wan-animate-section">
           <div class="sb-head">
-            <span class="sb-title">动作迁移素材（人物照 + 舞蹈视频）</span>
+            <span class="sb-title">动作迁移引擎与素材</span>
             <button type="button" class="link-btn" id="btn-animate-pick-asset">+ 从资产库导入</button>
+          </div>
+          <div class="engine-segmented" id="wan-animate-engine-tabs" role="tablist" aria-label="动作迁移引擎选择">
+            <button type="button" class="eng-btn active" data-anim-engine="scail2" title="2026 新一代实景融合/最清晰（默认甜点档）">SCAIL-2 推荐</button>
+            <button type="button" class="eng-btn" data-anim-engine="minimax_h3" title="33B 全模态 24fps 实验引擎（需 40GB+ 显存）">MiniMax-H3</button>
+            <button type="button" class="eng-btn" data-anim-engine="wan22_animate" title="Wan 2.2 Animate 14B 旧版兼容">Wan 旧版</button>
           </div>
           <div class="frame-pair-grid">
             <div class="frame-slot">
@@ -590,7 +595,7 @@
               </div>
             </div>
           </div>
-          <div class="animate-tip">提示：全身舞请配全身人物照，避免半身照导致下肢裁切。</div>
+          <div class="animate-tip" id="wan-animate-tip">SCAIL-2 实景融合最清晰，全身舞请配全身人物照。</div>
         </div>
 
         <!-- Prompt Input (Primary + Unified Collapsible Optional Prompts) -->
@@ -635,7 +640,7 @@
               <select id="wan-res-preset" class="select-input select-sm"></select>
             </div>
             <div class="field-row" id="wan-length-row">
-              <label class="field-label" for="wan-length">视频帧数 (16fps)</label>
+              <label class="field-label" for="wan-length" id="wan-length-label">视频帧数 (16fps)</label>
               <select id="wan-length" class="select-input select-sm">
                 <option value="49">49 帧 (~3 秒)</option>
                 <option value="81" selected>81 帧 (~5 秒)</option>
@@ -652,14 +657,33 @@
             </div>
           </div>
 
+          <div class="inline-param-row mt-6 hidden" id="wan-scail2-quality-row">
+            <label class="field-label" for="wan-scail2-quality">质量档位</label>
+            <select id="wan-scail2-quality" class="select-input select-sm">
+              <option value="sweetspot" selected>10步 甜点推荐 (~3.5min)</option>
+              <option value="fast">6步 极速预览</option>
+              <option value="hq">24步 无蒸馏精修</option>
+            </select>
+          </div>
+
           <div class="toggle-list mt-8">
-            <label class="toggle-row">
+            <label class="toggle-row" id="wan-lightning-row">
               <div class="toggle-text">
                 <strong id="wan-lightning-title">4 步极速加速 (Lightning)</strong>
                 <span id="wan-lightning-desc">自动挂载内置加速 LoRA，速度提升 5×</span>
               </div>
               <span class="switch">
                 <input type="checkbox" id="wan-opt-lightning" checked />
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="toggle-row hidden" id="wan-replacement-mode-row" title="开启则将人物自然融入驱动视频的实景房间与光影；关闭则保留人物参考图的原始背景">
+              <div class="toggle-text">
+                <strong>实景房间无缝换人</strong>
+                <span>开：融入视频原实景 · 关：保留参考图背景</span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="wan-opt-replacement-mode" checked />
                 <span class="slider"></span>
               </span>
             </label>
