@@ -498,14 +498,14 @@
           <div class="edit-slots-grid">
             <div class="frame-slot">
               <div class="frame-slot-head">
-                <span class="field-label">图 1 <em class="req-star">*</em></span>
+                <span class="field-label" id="wan-edit-label-1">图 1 <em class="req-star">*</em></span>
                 <button type="button" class="link-btn text-muted hidden" id="btn-clear-edit-1">清除</button>
               </div>
               <div class="frame-dropzone edit-dropzone" id="wan-edit-dz-1" tabindex="0" role="button" aria-label="上传编辑主参考图 1">
                 <img id="wan-edit-img-1" class="frame-preview hidden" alt="参考图 1" />
                 <div class="frame-empty" id="wan-edit-empty-1">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  <span>主体 / 人物</span>
+                  <span id="wan-edit-hint-1">主体 / 人物</span>
                 </div>
                 <input type="file" id="wan-edit-input-1" accept="image/*" hidden />
               </div>
@@ -513,14 +513,14 @@
 
             <div class="frame-slot">
               <div class="frame-slot-head">
-                <span class="field-label">图 2</span>
+                <span class="field-label" id="wan-edit-label-2">图 2</span>
                 <button type="button" class="link-btn text-muted hidden" id="btn-clear-edit-2">清除</button>
               </div>
               <div class="frame-dropzone edit-dropzone" id="wan-edit-dz-2" tabindex="0" role="button" aria-label="上传编辑参考图 2">
                 <img id="wan-edit-img-2" class="frame-preview hidden" alt="参考图 2" />
                 <div class="frame-empty" id="wan-edit-empty-2">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  <span>服装 / 脸部</span>
+                  <span id="wan-edit-hint-2">服装 / 脸部</span>
                 </div>
                 <input type="file" id="wan-edit-input-2" accept="image/*" hidden />
               </div>
@@ -528,14 +528,14 @@
 
             <div class="frame-slot">
               <div class="frame-slot-head">
-                <span class="field-label">图 3</span>
+                <span class="field-label" id="wan-edit-label-3">图 3</span>
                 <button type="button" class="link-btn text-muted hidden" id="btn-clear-edit-3">清除</button>
               </div>
               <div class="frame-dropzone edit-dropzone" id="wan-edit-dz-3" tabindex="0" role="button" aria-label="上传编辑参考图 3">
                 <img id="wan-edit-img-3" class="frame-preview hidden" alt="参考图 3" />
                 <div class="frame-empty" id="wan-edit-empty-3">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  <span>辅助参考</span>
+                  <span id="wan-edit-hint-3">辅助参考</span>
                 </div>
                 <input type="file" id="wan-edit-input-3" accept="image/*" hidden />
               </div>
@@ -547,7 +547,8 @@
             <div class="edit-presets-grid" id="wan-edit-presets">
               <button type="button" class="preset-chip" data-edit-preset="turnaround">制服背/侧视图</button>
               <button type="button" class="preset-chip" data-edit-preset="outfit">人物换装融合</button>
-              <button type="button" class="preset-chip" data-edit-preset="bfs" title="图1=人脸参考图，图2=身体目标图（自动挂载 bfs_face_v1）">BFS 锁脸换五官</button>
+              <button type="button" class="preset-chip" data-edit-preset="bfs_face" title="图1=人脸参考，图2=身体目标（自动挂载 bfs_face_v1，保留原发型与头身比）">BFS 仅换五官</button>
+              <button type="button" class="preset-chip" data-edit-preset="bfs_head" title="图1=身体目标，图2=人脸参考（自动挂载 bfs_head_v4，连同发型整头替换）">BFS 整头替换</button>
             </div>
           </div>
         </div>

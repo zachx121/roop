@@ -2505,27 +2505,48 @@
     { val: '1152x896', label: '1152×896 (横图 4:3)' },
     { val: '832x1216', label: '832×1216 (人像 2:3)' },
   ];
+  const BFS_FACE_LORA = 'bfs_face_v1_qwen_image_edit_2509.safetensors';
+  const BFS_HEAD_LORA = 'bfs_head_v4_qwen_image_edit_2509.safetensors';
   const EDIT_QUICK_PRESETS = {
     turnaround: {
       label: '制服背/侧视图',
       prompt: 'Generate a clean full-body back and side turnaround view of the character in image 1, preserving the exact same uniform, outfit details, hairstyle, body proportions, and neutral studio lighting, photorealistic, sharp focus',
-      preferSlow: false,
-      wantBfsLora: false,
+      slotLabels: ['图 1 (主体)', '图 2 (参考)', '图 3 (辅助)'],
+      slotHints: ['主体 / 人物', '服装 / 细节', '辅助参考'],
+      loraName: null,
+      loraKeyword: null,
+      orderHint: '',
     },
     outfit: {
       label: '人物换装融合',
       prompt: 'Dress the character from image 1 in the exact outfit, fabric texture, and accessories shown in image 2, keeping the character face, hairstyle, pose, and natural lighting consistent, photorealistic',
-      preferSlow: false,
-      wantBfsLora: false,
+      slotLabels: ['图 1 (人物)', '图 2 (服装)', '图 3 (辅助)'],
+      slotHints: ['人物主体', '目标服装', '辅助参考'],
+      loraName: null,
+      loraKeyword: null,
+      orderHint: '',
     },
-    bfs: {
-      label: 'BFS 锁脸换五官',
+    bfs_face: {
+      label: 'BFS 仅换五官',
       prompt: 'face swap face from Image 1 to Image 2. swap only the face, match the skin tone, and keep the exact head size, hairstyle, pose, uniform, and lighting of Image 2 unchanged.',
-      preferSlow: false,
-      wantBfsLora: true,
+      slotLabels: ['图 1 (人脸)', '图 2 (身体)', '图 3 (辅助)'],
+      slotHints: ['人脸参考图', '身体目标图', '辅助参考'],
+      loraName: BFS_FACE_LORA,
+      loraKeyword: 'bfs_face',
+      conflictKeyword: 'bfs_head',
+      orderHint: '图 1 = 人脸参考，图 2 = 身体目标（保留原发型与头身比）',
+    },
+    bfs_head: {
+      label: 'BFS 整头替换',
+      prompt: 'head_swap: start with Picture 1 as the base image, keeping its lighting, environment, and background. remove the head from Picture 1 completely and replace it with the head from Picture 2, strictly preserving the hair, eye color, and nose structure of Picture 2. copy the eye direction, head rotation, and micro-expressions from Picture 1.',
+      slotLabels: ['图 1 (身体)', '图 2 (人脸)', '图 3 (辅助)'],
+      slotHints: ['身体目标图', '人脸参考图', '辅助参考'],
+      loraName: BFS_HEAD_LORA,
+      loraKeyword: 'bfs_head',
+      conflictKeyword: 'bfs_face',
+      orderHint: '图 1 = 身体目标，图 2 = 人脸参考（连同发型整头替换）',
     },
   };
-  const BFS_FACE_LORA = 'bfs_face_v1_qwen_image_edit_2509.safetensors';
   const I2V_LENGTH_OPTIONS = [
     { val: '49', label: '49 帧 (~3 秒)' },
     { val: '81', label: '81 帧 (~5 秒)', selected: true },
@@ -3445,23 +3466,46 @@
       const pEl = $('#wan-prompt');
       if (pEl) pEl.value = preset.prompt;
 
-      if (preset.preferSlow) {
-        const chk = $('#wan-opt-lightning');
-        if (chk) chk.checked = false;
-        $('#wan-steps').value = '20';
-        $('#wan-cfg').value = '3.5';
-        updateWanAdvBadge();
-      }
-      if (preset.wantBfsLora) {
-        const bfs = (state.wan.loras || []).find((l) => l.name === BFS_FACE_LORA || l.name.toLowerCase().includes('bfs_face'));
-        if (bfs) {
-          if (!state.wan.mountedLoras.some((m) => m.name === bfs.name)) {
-            state.wan.mountedLoras.push({ name: bfs.name, strength: 1.0, target: 'both' });
-            renderWanLoraStack();
+      // Update slot labels & hints so Image 1 / Image 2 roles are crystal clear
+      if (Array.isArray(preset.slotLabels)) {
+        for (let i = 0; i < 3; i++) {
+          const lbl = $(`#wan-edit-label-${i + 1}`);
+          if (lbl) {
+            lbl.innerHTML = i === 0
+              ? `${escHtml(preset.slotLabels[i])} <em class="req-star">*</em>`
+              : escHtml(preset.slotLabels[i]);
           }
-          showToast(`已挂载纯换五官 LoRA（${bfs.name}）并保持 4 步加速；请按顺序放图：图 1 = 人脸参考图，图 2 = 身体目标图`, 'success', 'BFS 锁脸换五官已就绪', 5500);
+          const hint = $(`#wan-edit-hint-${i + 1}`);
+          if (hint && preset.slotHints?.[i]) hint.textContent = preset.slotHints[i];
+        }
+      }
+
+      if (preset.loraName) {
+        // Keep 4-step lightning enabled for both BFS presets
+        const chk = $('#wan-opt-lightning');
+        if (chk) chk.checked = true;
+        $('#wan-steps').value = '4';
+        $('#wan-cfg').value = '1.0';
+        updateWanAdvBadge();
+
+        // Auto-remove the opposite BFS LoRA to prevent stacking face_v1 + head_v4
+        if (preset.conflictKeyword) {
+          state.wan.mountedLoras = state.wan.mountedLoras.filter(
+            (m) => !m.name.toLowerCase().includes(preset.conflictKeyword)
+          );
+        }
+        const matched = (state.wan.loras || []).find(
+          (l) => l.name === preset.loraName || (preset.loraKeyword && l.name.toLowerCase().includes(preset.loraKeyword))
+        );
+        if (matched) {
+          if (!state.wan.mountedLoras.some((m) => m.name === matched.name)) {
+            state.wan.mountedLoras.push({ name: matched.name, strength: 1.0, target: 'both' });
+          }
+          renderWanLoraStack();
+          showToast(`已挂载 ${matched.name}（4 步加速开）· ${preset.orderHint}`, 'success', `${preset.label}已就绪`, 5500);
         } else {
-          showToast('已填充 BFS 换五官提示词（图 1 = 人脸参考图，图 2 = 身体目标图）；未检测到 bfs_face_v1 LoRA，请确认已预置或手动挂载', 'warning', 'BFS 预设已应用', 5500);
+          renderWanLoraStack();
+          showToast(`已切换「${preset.label}」· ${preset.orderHint}；未检测到 ${preset.loraName}`, 'warning', `${preset.label}已应用`, 5500);
         }
       } else {
         showToast(`已填充「${preset.label}」提示词预设`, 'info');
