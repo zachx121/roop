@@ -593,16 +593,33 @@
           <div class="animate-tip">提示：全身舞请配全身人物照，避免半身照导致下肢裁切。</div>
         </div>
 
-        <!-- Prompt Input -->
-        <div class="sb-section">
-          <div class="field-row">
+        <!-- Prompt Input (Primary + Unified Collapsible Optional Prompts) -->
+        <div class="sb-section" id="wan-prompt-section">
+          <div class="field-row" id="wan-main-prompt-wrap">
             <label class="field-label" for="wan-prompt">画面 / 动作提示词 (Prompt)</label>
             <textarea id="wan-prompt" class="textarea-input" rows="2" placeholder="描述主体动作、镜头运动、光影氛围（英文效果更佳）..."></textarea>
           </div>
-          <details class="sb-accordion mt-8">
+
+          <details class="sb-accordion prompt-acc hidden" id="wan-animate-prompt-acc">
             <summary class="sb-acc-summary">
-              <span class="sb-acc-title">负向提示词 (Negative)</span>
-              <span class="badge badge-neutral">可选</span>
+              <span class="prompt-acc-left">
+                <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                <span class="sb-acc-title">画面 / 动作补充描述</span>
+              </span>
+              <span class="badge badge-neutral" id="wan-animate-prompt-badge">可选</span>
+            </summary>
+            <div class="sb-acc-body">
+              <textarea id="wan-animate-prompt" class="textarea-input" rows="2" placeholder="可选：补充光影、场景或服装风格描述（留空按原舞蹈视频驱动）..."></textarea>
+            </div>
+          </details>
+
+          <details class="sb-accordion prompt-acc mt-6" id="wan-neg-prompt-acc">
+            <summary class="sb-acc-summary">
+              <span class="prompt-acc-left">
+                <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                <span class="sb-acc-title">负向提示词 (Negative)</span>
+              </span>
+              <span class="badge badge-neutral" id="wan-neg-prompt-badge">可选</span>
             </summary>
             <div class="sb-acc-body">
               <textarea id="wan-neg-prompt" class="textarea-input" rows="2" placeholder="blurry, low quality, deformed hands, watermark..."></textarea>
@@ -656,6 +673,18 @@
                 <span class="slider"></span>
               </span>
             </label>
+            <details class="sb-accordion prompt-acc hidden" id="wan-makeup-prompt-acc">
+              <summary class="sb-acc-summary">
+                <span class="prompt-acc-left">
+                  <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                  <span class="sb-acc-title">妆容微调补充</span>
+                </span>
+                <span class="badge badge-neutral" id="wan-makeup-prompt-badge">默认 3D 复刻</span>
+              </summary>
+              <div class="sb-acc-body">
+                <textarea id="wan-makeup-prompt" class="textarea-input" rows="2" placeholder="如：强调复古红唇 / 浓烟熏眼妆 / 淡化高光（留空用默认 3D 立体复刻）"></textarea>
+              </div>
+            </details>
             <label class="toggle-row hidden" id="wan-keep-audio-row">
               <div class="toggle-text">
                 <strong>保留原视频音轨</strong>

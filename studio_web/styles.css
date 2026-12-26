@@ -2482,6 +2482,54 @@ html, body {
   height: 74px;
 }
 
+.mt-6 {
+  margin-top: 6px;
+}
+
+/* Unified Collapsible Optional Prompt Accordion */
+.prompt-acc {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.prompt-acc:hover {
+  border-color: var(--indigo-border);
+}
+
+.prompt-acc[open] {
+  border-color: var(--indigo-border);
+  background: #ffffff;
+}
+
+.prompt-acc > .sb-acc-summary {
+  padding: 6px 9px;
+  font-size: 11.5px;
+}
+
+.prompt-acc-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.acc-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+
+.prompt-acc[open] .acc-chevron {
+  transform: rotate(90deg);
+  color: var(--indigo);
+}
+
+.prompt-acc > .sb-acc-body {
+  padding: 0 8px 8px;
+}
+
 .wan-offline-banner {
   padding: 10px 12px;
   border-radius: 10px;

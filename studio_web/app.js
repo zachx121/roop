@@ -2577,11 +2577,14 @@
     $('#wan-frames-section')?.classList.toggle('hidden', !isI2V);
     $('#wan-edit-section')?.classList.toggle('hidden', !isEdit);
     $('#wan-animate-section')?.classList.toggle('hidden', !isAnimate);
+    $('#wan-main-prompt-wrap')?.classList.toggle('hidden', isAnimate);
+    $('#wan-animate-prompt-acc')?.classList.toggle('hidden', !isAnimate);
     $('#wan-length-row')?.classList.toggle('hidden', !(isI2V || isAnimate));
     $('#wan-batch-row')?.classList.toggle('hidden', !isT2I);
     $('#wan-preserve-makeup-row')?.classList.toggle('hidden', !isEdit);
     $('#wan-keep-audio-row')?.classList.toggle('hidden', !isAnimate);
     $('#wan-res-preset')?.closest('.param-grid-2')?.classList.toggle('single-col', isEdit);
+    syncMakeupPromptAccVisibility();
 
     const lenSel = $('#wan-length');
     if (lenSel && (isI2V || isAnimate)) {
@@ -2642,6 +2645,27 @@
     updateWanAdvBadge();
     renderWanPackReadiness();
     renderWanLoraStack();
+  }
+
+  function syncMakeupPromptAccVisibility() {
+    const acc = $('#wan-makeup-prompt-acc');
+    if (!acc) return;
+    const show = state.wan.mode === 'edit' && !!$('#wan-opt-preserve-makeup')?.checked;
+    acc.classList.toggle('hidden', !show);
+    if (!show) acc.open = false;
+  }
+
+  function updatePromptAccBadge(inputSel, badgeSel, defaultText) {
+    const val = ($(inputSel)?.value || '').trim();
+    const badge = $(badgeSel);
+    if (!badge) return;
+    if (val) {
+      badge.textContent = '已填';
+      badge.className = 'badge badge-indigo';
+    } else {
+      badge.textContent = defaultText;
+      badge.className = 'badge badge-neutral';
+    }
   }
 
   function modeToPackId(mode) {
@@ -3471,6 +3495,7 @@
       const makeupChk = $('#wan-opt-preserve-makeup');
       if (makeupChk) {
         makeupChk.checked = (key === 'bfs_face');
+        syncMakeupPromptAccVisibility();
       }
 
       // Update slot labels & hints so Image 1 / Image 2 roles are crystal clear
@@ -3518,6 +3543,14 @@
         showToast(`已填充「${preset.label}」提示词预设`, 'info');
       }
     });
+
+    // Preserve makeup toggle shows/hides collapsible makeup micro-prompt
+    $('#wan-opt-preserve-makeup')?.addEventListener('change', syncMakeupPromptAccVisibility);
+
+    // Sync "已填" indicator badges on all collapsible optional prompts
+    $('#wan-animate-prompt')?.addEventListener('input', () => updatePromptAccBadge('#wan-animate-prompt', '#wan-animate-prompt-badge', '可选'));
+    $('#wan-neg-prompt')?.addEventListener('input', () => updatePromptAccBadge('#wan-neg-prompt', '#wan-neg-prompt-badge', '可选'));
+    $('#wan-makeup-prompt')?.addEventListener('input', () => updatePromptAccBadge('#wan-makeup-prompt', '#wan-makeup-prompt-badge', '默认 3D 复刻'));
 
     // Lightning toggle syncs default steps & cfg
     $('#wan-opt-lightning')?.addEventListener('change', (e) => {
@@ -3613,7 +3646,9 @@
         showToast('Wan Studio 后端当前离线，无法提交任务', 'warning', '引擎离线');
         return;
       }
-      const prompt = ($('#wan-prompt')?.value || '').trim();
+      const prompt = (state.wan.mode === 'animate'
+        ? ($('#wan-animate-prompt')?.value || '')
+        : ($('#wan-prompt')?.value || '')).trim();
       if (!prompt && state.wan.mode !== 'animate') {
         showToast('请先输入画面或动作提示词', 'warning', '缺少提示词');
         return;
@@ -3703,6 +3738,7 @@
             use_lightning: common.use_lightning,
             preserve_makeup: preserveMakeup,
             makeup_ref_slot: isHeadSwap ? 2 : 1,
+            makeup_prompt: preserveMakeup ? ($('#wan-makeup-prompt')?.value || '').trim() : '',
             steps: common.steps,
             cfg: common.cfg,
             shift: common.shift,
