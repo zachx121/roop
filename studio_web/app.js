@@ -49,6 +49,21 @@
     uploading: false,
     prevQueueActiveCount: null,
     notifyEnabled: false,
+
+    // AI Creation (Wan 2.2 + Qwen-Image) state
+    wan: {
+      online: false,
+      health: null,
+      mode: 'i2v', // 'i2v' | 't2i'
+      startFrame: null, // { filename, url }
+      endFrame: null,   // { filename, url }
+      loras: [],        // all installed loras from /api/wan/loras
+      mountedLoras: [], // [{ name, strength, target, pair_name }]
+      activeJobId: null,
+      activeBatchIdx: 0,
+      inspectData: null,
+      submitting: false,
+    },
   };
 
   // ── DOM Shortcuts ───────────────────────────────────────────────────────
@@ -77,6 +92,10 @@
     if (kind === 'video') return '视频';
     if (kind === 'image') return '图片';
     if (kind === 'archive') return '压缩包';
+    if (kind === 'wan_i2v') return 'Wan 视频';
+    if (kind === 'wan_flf2v') return 'Wan 首尾帧';
+    if (kind === 'qwen_t2i') return 'Qwen 生图';
+    if (kind === 'lora_download') return 'LoRA 下载';
     return '文件';
   }
 
@@ -329,10 +348,13 @@
       btn.setAttribute('aria-selected', String(on));
     });
     $('#view-workspace').classList.toggle('active', tab === 'workspace');
+    $('#view-create')?.classList.toggle('active', tab === 'create');
     $('#view-assets').classList.toggle('active', tab === 'assets');
 
     if (tab === 'assets') {
       loadAssets();
+    } else if (tab === 'create') {
+      loadWanHealth(true);
     }
   }
 
@@ -830,6 +852,7 @@
 
     renderRecentStrip();
     renderStage();
+    renderWanStage();
   }
 
   // ── Render: Auto-Shutdown Circular Countdown Ring ───────────────────────
@@ -1245,6 +1268,11 @@
         const showExtra = a.category === 'heads' && item.kind === 'image' && !item.is_norm;
         btnAddExtra.classList.toggle('hidden', !showExtra);
       }
+      const wanRow = $('#insp-wan-actions');
+      if (wanRow) {
+        const showWan = state.wan.online && item.kind === 'image';
+        wanRow.classList.toggle('hidden', !showWan);
+      }
     }
   }
 
@@ -1326,11 +1354,17 @@
       }
       state.prevQueueActiveCount = activeNow;
 
+      const anyLoraDone = (data.jobs || []).some(
+        (j) => j.kind === 'lora_download' && j.status === 'done' && state.notifiedJobStates.get(j.id) !== 'done'
+      );
       state.queue = data;
       renderQueue();
       if (anyFinished) {
         loadStatus();
         if (state.activeTab === 'assets') loadAssets();
+      }
+      if (anyLoraDone && state.wan.online) {
+        loadWanLoras();
       }
     } catch (_) {
       // ignore transient poll error
@@ -1610,7 +1644,8 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (!$('#modal-backdrop').classList.contains('hidden')) closeModal();
+        if (!$('#lora-modal-backdrop')?.classList.contains('hidden')) closeLoraModal();
+        else if (!$('#modal-backdrop').classList.contains('hidden')) closeModal();
         else if (state.openPopover) setOpenPopover(null);
       }
     });
@@ -1954,8 +1989,18 @@
     qList.addEventListener('click', (e) => {
       const previewBtn = e.target.closest('[data-preview-job]');
       if (previewBtn) {
+        const jid = previewBtn.dataset.previewJob;
+        const job = (state.queue.jobs || []).find((x) => x.id === jid);
+        if (job && job.source === 'wan') {
+          state.wan.activeJobId = jid;
+          state.wan.activeBatchIdx = 0;
+          switchTab('create');
+          renderWanStage();
+          setOpenPopover(null);
+          return;
+        }
         state.stageMode = 'job';
-        state.stageJobId = previewBtn.dataset.previewJob;
+        state.stageJobId = jid;
         state.stageLogVisible = false;
         switchTab('workspace');
         renderStage();
@@ -2405,13 +2450,801 @@
         },
       });
     });
+
+    // Asset Inspector -> Push image to Wan start/end frame
+    const pushInspectorToWanFrame = async (slot) => {
+      const item = state.assets.items.find((x) => x.rel_path === state.assets.activeRel);
+      if (!item || item.kind !== 'image') return;
+      try {
+        const res = await apiJson('/api/wan-bridge/push', {
+          method: 'POST',
+          body: JSON.stringify({ category: state.assets.category, rel_path: item.rel_path }),
+        });
+        const frameObj = {
+          filename: res.filename || res.name || item.name,
+          url: res.url || item.url,
+        };
+        if (slot === 'start') state.wan.startFrame = frameObj;
+        else state.wan.endFrame = frameObj;
+        setWanMode('i2v');
+        renderWanFrames();
+        switchTab('create');
+        showToast(`已将「${item.name}」设为 Wan ${slot === 'start' ? '首帧' : '尾帧'}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error', '推送到 Wan 失败');
+      }
+    };
+    $('#btn-insp-wan-start')?.addEventListener('click', () => pushInspectorToWanFrame('start'));
+    $('#btn-insp-wan-end')?.addEventListener('click', () => pushInspectorToWanFrame('end'));
+
+    bindWanEvents();
+  }
+
+  // ── AI Creation (Wan 2.2 + Qwen-Image) Controller ───────────────────────
+  const WAN_I2V_PRESETS = [
+    { val: '480x832', label: '480×832 (竖屏 9:16 极速)' },
+    { val: '832x480', label: '832×480 (横屏 16:9 极速)' },
+    { val: '720x1280', label: '720×1280 (高清竖屏)' },
+    { val: '1280x720', label: '1280×720 (高清横屏)' },
+  ];
+  const QWEN_T2I_PRESETS = [
+    { val: '832x1216', label: '832×1216 (人像竖图 2:3)' },
+    { val: '1024x1024', label: '1024×1024 (正方 1:1)' },
+    { val: '1216x832', label: '1216×832 (横图 3:2)' },
+    { val: '768x1344', label: '768×1344 (竖屏 9:16)' },
+  ];
+
+  function updateWanAdvBadge() {
+    const steps = $('#wan-steps')?.value || '4';
+    const cfg = $('#wan-cfg')?.value || '1.0';
+    const el = $('#wan-adv-badge');
+    if (el) el.textContent = `${steps} 步 · CFG ${cfg}`;
+  }
+
+  function setWanMode(mode) {
+    state.wan.mode = mode === 't2i' ? 't2i' : 'i2v';
+    $$('#wan-mode-tabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wanMode === state.wan.mode));
+    const isI2V = state.wan.mode === 'i2v';
+    $('#wan-frames-section')?.classList.toggle('hidden', !isI2V);
+    $('#wan-length-row')?.classList.toggle('hidden', !isI2V);
+    $('#wan-batch-row')?.classList.toggle('hidden', isI2V);
+
+    const resSel = $('#wan-res-preset');
+    if (resSel) {
+      const presets = isI2V ? WAN_I2V_PRESETS : QWEN_T2I_PRESETS;
+      resSel.innerHTML = presets.map((p) => `<option value="${p.val}">${p.label}</option>`).join('');
+    }
+    const genLbl = $('#btn-wan-generate-label');
+    if (genLbl) {
+      genLbl.textContent = isI2V ? '✨ 开始生成视频 (Wan 2.2)' : '✨ 开始文生图 (Qwen-Image)';
+    }
+    const hint = $('#lora-modal-target-hint');
+    if (hint) {
+      hint.textContent = isI2V ? '当前目标引擎：Wan 2.2 I2V-A14B' : '当前目标引擎：Qwen-Image T2I';
+    }
+    renderWanLoraStack();
+  }
+
+  function renderWanFrames() {
+    const bindSlot = (frame, dzSel, imgSel, emptySel, clrSel) => {
+      const dz = $(dzSel);
+      const img = $(imgSel);
+      const empty = $(emptySel);
+      const clr = $(clrSel);
+      if (!dz) return;
+      if (frame && frame.url) {
+        dz.classList.add('has-image');
+        img.src = frame.url;
+        img.classList.remove('hidden');
+        empty.classList.add('hidden');
+        clr?.classList.remove('hidden');
+      } else {
+        dz.classList.remove('has-image');
+        img.classList.add('hidden');
+        empty.classList.remove('hidden');
+        clr?.classList.add('hidden');
+      }
+    };
+    bindSlot(state.wan.startFrame, '#wan-start-dz', '#wan-start-img', '#wan-start-empty', '#btn-clear-start-frame');
+    bindSlot(state.wan.endFrame, '#wan-end-dz', '#wan-end-img', '#wan-end-empty', '#btn-clear-end-frame');
+  }
+
+  function renderWanLoraSelect() {
+    const sel = $('#wan-lora-select');
+    if (!sel) return;
+    const customLoras = (state.wan.loras || []).filter((l) => !l.builtin);
+    if (!customLoras.length) {
+      sel.innerHTML = '<option value="">暂无自定义 LoRA（点击右上角粘贴链接添加）</option>';
+      return;
+    }
+    sel.innerHTML = '<option value="">选择已安装的 LoRA...</option>' + customLoras
+      .map((l) => {
+        const roleTag = l.role && l.role !== 'single' ? ` [${l.role}]` : '';
+        const pairTag = l.pair_name ? ' (含高低噪配对)' : '';
+        return `<option value="${escHtml(l.name)}">${escHtml(l.name)}${roleTag}${pairTag}</option>`;
+      })
+      .join('');
+  }
+
+  function renderWanLoraStack() {
+    const wrap = $('#wan-lora-stack');
+    if (!wrap) return;
+    if (!state.wan.mountedLoras.length) {
+      wrap.innerHTML = '';
+      return;
+    }
+    const isI2V = state.wan.mode === 'i2v';
+    wrap.innerHTML = state.wan.mountedLoras.map((l, idx) => `
+      <div class="lora-stack-item" data-lora-idx="${idx}">
+        <div class="lora-item-top">
+          <span class="lora-item-name" title="${escHtml(l.name)}">${escHtml(l.name)}</span>
+          <button type="button" class="toast-close" data-remove-lora="${idx}" aria-label="卸载 LoRA">✕</button>
+        </div>
+        <div class="lora-item-controls">
+          <input type="range" min="0" max="2" step="0.05" value="${l.strength}" data-lora-str="${idx}" />
+          <span class="lora-strength-val tabular">${Number(l.strength).toFixed(2)}</span>
+          ${isI2V ? `
+            <select class="select-input select-sm" style="width:74px;height:24px;font-size:11px;padding:0 6px;" data-lora-target="${idx}">
+              <option value="both" ${l.target === 'both' ? 'selected' : ''}>双噪</option>
+              <option value="high" ${l.target === 'high' ? 'selected' : ''}>高噪</option>
+              <option value="low" ${l.target === 'low' ? 'selected' : ''}>低噪</option>
+            </select>
+          ` : ''}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function loadWanHealth(alsoLoadLoras = false) {
+    try {
+      const resp = await fetch('/api/wan/health');
+      const data = await resp.json().catch(() => ({ ok: false, offline: true }));
+      const online = !!(data && data.ok && data.online);
+      state.wan.online = online;
+      state.wan.health = data;
+
+      const dot = $('#nav-wan-dot');
+      if (dot) {
+        dot.classList.toggle('online', online);
+        dot.classList.toggle('offline', !online);
+      }
+      const badge = $('#wan-status-badge');
+      if (badge) {
+        if (online) {
+          badge.textContent = `● 在线 · ${data.gpu_name || 'ComfyUI Ready'}`;
+          badge.className = 'badge badge-emerald';
+        } else {
+          badge.textContent = '○ 引擎离线';
+          badge.className = 'badge badge-neutral';
+        }
+      }
+      $('#wan-offline-banner')?.classList.toggle('hidden', online);
+
+      const proBtn = $('#btn-comfy-pro');
+      if (proBtn) {
+        const pubUrl = (data && data.comfy_public_url) ? String(data.comfy_public_url).trim() : '';
+        if (online && pubUrl) {
+          proBtn.href = pubUrl;
+          proBtn.classList.remove('disabled');
+          proBtn.setAttribute('aria-disabled', 'false');
+          proBtn.title = '在新标签页打开原生 ComfyUI 节点画布';
+        } else {
+          proBtn.href = '#';
+          proBtn.classList.add('disabled');
+          proBtn.setAttribute('aria-disabled', 'true');
+          proBtn.title = '等待 ComfyUI 专业模式地址就绪';
+        }
+      }
+
+      if (online && (alsoLoadLoras || !state.wan.loras.length)) {
+        await loadWanLoras();
+      }
+      renderAssetInspector();
+    } catch (_) {
+      state.wan.online = false;
+    }
+  }
+
+  async function loadWanLoras() {
+    try {
+      const resp = await fetch('/api/wan/loras');
+      const data = await resp.json().catch(() => ({}));
+      if (data && data.ok && Array.isArray(data.items)) {
+        state.wan.loras = data.items;
+        renderWanLoraSelect();
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  async function uploadWanFrame(file, slot) {
+    if (!file) return;
+    if (!state.wan.online) {
+      showToast('Wan Studio 后端当前离线，请先启动 A100 Wan 后端', 'warning', '引擎离线');
+      return;
+    }
+    try {
+      const resp = await fetch('/api/wan/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Filename': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || `上传失败 (HTTP ${resp.status})`);
+      }
+      const frameObj = {
+        filename: data.filename || data.name || file.name,
+        url: data.url,
+      };
+      if (slot === 'start') state.wan.startFrame = frameObj;
+      else state.wan.endFrame = frameObj;
+      renderWanFrames();
+      showToast(`已载入${slot === 'start' ? '首帧' : '尾帧'}：${file.name}`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error', '参考帧上传失败');
+    }
+  }
+
+  function renderWanStage() {
+    const wanJobs = (state.queue.jobs || []).filter((j) => j.source === 'wan' && j.kind !== 'lora_download');
+    const recentWrap = $('#wan-recent-list');
+    if (recentWrap) {
+      if (!wanJobs.length) {
+        recentWrap.innerHTML = '<div class="recent-empty">提交 Wan 视频或 Qwen 文生图任务后，此处实时呈现生成进度与成品</div>';
+      } else {
+        recentWrap.innerHTML = wanJobs.slice(0, 4).map((j) => {
+          const bMap = {
+            running: `<span class="badge badge-indigo tabular">${Math.round(j.pct || 0)}%</span>`,
+            pending: '<span class="badge badge-amber">排队中</span>',
+            done: '<span class="badge badge-emerald">已完成</span>',
+            failed: '<span class="badge badge-rose">失败</span>',
+            cancelled: '<span class="badge badge-neutral">已取消</span>',
+          };
+          return `
+            <div class="recent-card ${j.status === 'running' ? 'running' : ''}" data-wan-preview-job="${escHtml(j.id)}">
+              <div class="rc-top">
+                <span class="rc-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                ${bMap[j.status] || ''}
+              </div>
+              <div class="rc-sub">
+                <span>${kindLabel(j.kind)}</span>
+                <span class="tabular">${escHtml(j.elapsed)}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    const welcome = $('#wan-stage-welcome');
+    const running = $('#wan-stage-running');
+    const img = $('#wan-stage-img');
+    const vid = $('#wan-stage-video');
+    const tag = $('#wan-stage-tag');
+    const title = $('#wan-stage-title');
+    const thumbs = $('#wan-batch-thumbs');
+    const btnStart = $('#btn-wan-to-start');
+    const btnEnd = $('#btn-wan-to-end');
+    const btnRoop = $('#btn-wan-to-roop');
+    const btnHead = $('#btn-wan-to-head');
+    const btnDl = $('#btn-wan-stage-dl');
+    if (!welcome) return;
+
+    const hideAll = () => {
+      welcome.classList.add('hidden');
+      running.classList.add('hidden');
+      img.classList.add('hidden');
+      vid.classList.add('hidden');
+      tag.classList.add('hidden');
+      thumbs.classList.add('hidden');
+      btnStart.classList.add('hidden');
+      btnEnd.classList.add('hidden');
+      btnRoop.classList.add('hidden');
+      btnHead.classList.add('hidden');
+      btnDl.classList.add('hidden');
+    };
+
+    let job = state.wan.activeJobId ? wanJobs.find((j) => j.id === state.wan.activeJobId) : null;
+    if (!job) {
+      job = wanJobs.find((j) => j.status === 'running')
+        || wanJobs.find((j) => j.status === 'done' && j.output_url)
+        || null;
+    }
+    if (!job) {
+      hideAll();
+      title.textContent = 'AI 创作实时舞台';
+      welcome.classList.remove('hidden');
+      return;
+    }
+
+    state.wan.activeJobId = job.id;
+    hideAll();
+
+    if (job.status === 'running' || job.status === 'pending') {
+      tag.textContent = job.status === 'running' ? '生成中' : '排队中';
+      tag.className = 'stage-tag running';
+      title.textContent = `${job.engine || 'Wan'} · ${job.filename}`;
+      running.classList.remove('hidden');
+      $('#wan-run-id').textContent = `${job.id} · ${kindLabel(job.kind)}`;
+      $('#wan-run-pct').textContent = `${Math.round(job.pct || 0)}%`;
+      $('#wan-run-file').textContent = job.filename;
+      $('#wan-run-bar').style.width = `${Math.min(100, Math.max(2, job.pct || 0))}%`;
+      $('#wan-run-meta').textContent = `${job.progress || '等待推理'} · 已耗时 ${job.elapsed || '-'}`;
+      return;
+    }
+
+    if (job.status === 'done' && job.output_url) {
+      const outs = Array.isArray(job.outputs) && job.outputs.length ? job.outputs : [{ url: job.output_url, filename: job.filename }];
+      const idx = Math.min(state.wan.activeBatchIdx || 0, outs.length - 1);
+      const curOut = outs[idx];
+      const mediaUrl = typeof curOut === 'string' ? curOut : (curOut.url || job.output_url);
+      const mediaName = typeof curOut === 'string' ? job.filename : (curOut.filename || job.filename);
+      const isVid = job.kind === 'wan_i2v' || job.kind === 'wan_flf2v' || /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
+
+      tag.textContent = isVid ? '已生成视频' : '已生成图片';
+      tag.className = 'stage-tag done';
+      title.textContent = `${job.engine || 'AI'} · ${mediaName}`;
+      btnDl.href = mediaUrl;
+      btnDl.classList.remove('hidden');
+      btnRoop.classList.remove('hidden');
+      btnRoop.dataset.mediaUrl = mediaUrl;
+      btnRoop.dataset.mediaName = mediaName;
+
+      if (!isVid) {
+        btnStart.classList.remove('hidden');
+        btnEnd.classList.remove('hidden');
+        btnHead.classList.remove('hidden');
+        btnStart.dataset.mediaUrl = mediaUrl;
+        btnStart.dataset.mediaName = mediaName;
+        btnEnd.dataset.mediaUrl = mediaUrl;
+        btnEnd.dataset.mediaName = mediaName;
+        btnHead.dataset.mediaUrl = mediaUrl;
+        btnHead.dataset.mediaName = mediaName;
+      }
+
+      if (isVid) {
+        if (vid.dataset.src !== mediaUrl) {
+          vid.dataset.src = mediaUrl;
+          vid.src = mediaUrl;
+        }
+        vid.classList.remove('hidden');
+      } else {
+        vid.pause();
+        img.src = mediaUrl;
+        img.classList.remove('hidden');
+      }
+
+      if (!isVid && outs.length > 1) {
+        thumbs.classList.remove('hidden');
+        thumbs.innerHTML = outs.map((o, i) => {
+          const u = typeof o === 'string' ? o : o.url;
+          return `<button type="button" class="wan-batch-thumb ${i === idx ? 'active' : ''}" data-batch-idx="${i}"><img src="${escHtml(u)}" alt="图 ${i + 1}" /></button>`;
+        }).join('');
+      }
+      return;
+    }
+
+    title.textContent = `${job.filename} (${job.status})`;
+    welcome.classList.remove('hidden');
+  }
+
+  // ── Civitai / HF Smart LoRA Modal ───────────────────────────────────────
+  function openLoraModal() {
+    state.wan.inspectData = null;
+    $('#lora-url-input').value = '';
+    const savedTok = localStorage.getItem('wan_civitai_token') || '';
+    const tokEl = $('#lora-civitai-token');
+    if (tokEl) tokEl.value = savedTok;
+    $('#lora-inspect-loading').classList.add('hidden');
+    $('#lora-inspect-result').classList.add('hidden');
+    $('#btn-lora-download-confirm').disabled = true;
+    $('#lora-modal-backdrop').classList.remove('hidden');
+    setTimeout(() => $('#lora-url-input')?.focus(), 30);
+  }
+
+  function closeLoraModal() {
+    $('#lora-modal-backdrop').classList.add('hidden');
+  }
+
+  async function inspectLoraUrl() {
+    const url = ($('#lora-url-input')?.value || '').trim();
+    if (!url) {
+      showToast('请先粘贴 Civitai 或 HuggingFace LoRA 链接', 'warning', '缺少链接');
+      return;
+    }
+    const token = ($('#lora-civitai-token')?.value || '').trim();
+    if (token) localStorage.setItem('wan_civitai_token', token);
+    const targetModel = state.wan.mode === 'i2v' ? 'wan22_i2v' : 'qwen_image';
+
+    $('#lora-inspect-loading').classList.remove('hidden');
+    $('#lora-inspect-result').classList.add('hidden');
+    $('#btn-lora-download-confirm').disabled = true;
+
+    try {
+      const res = await apiJson('/api/wan/lora/inspect', {
+        method: 'POST',
+        body: JSON.stringify({ url, target_model: targetModel, civitai_token: token }),
+      });
+      state.wan.inspectData = res;
+      $('#lora-res-name').textContent = res.name || '未命名 LoRA';
+      $('#lora-res-base').textContent = `底模：${res.base_model || '未知'} · 来源：${res.source || 'link'}`;
+      $('#lora-res-reason').textContent = res.reason || '';
+
+      const thumb = $('#lora-res-thumb');
+      if (res.thumbnail) {
+        thumb.src = res.thumbnail;
+        thumb.classList.remove('hidden');
+      } else {
+        thumb.classList.add('hidden');
+      }
+
+      const compatEl = $('#lora-res-compat');
+      const compatMap = {
+        native: ['native', '✅ 原生兼容'],
+        partial: ['partial', '⚠️ 部分兼容'],
+        incompatible: ['incompatible', '❌ 不兼容'],
+      };
+      const [cls, txt] = compatMap[res.compat] || ['partial', '⚠️ 待确认'];
+      compatEl.className = `compat-badge ${cls}`;
+      compatEl.textContent = txt;
+
+      const trigBox = $('#lora-res-triggers-box');
+      const trigList = $('#lora-res-triggers');
+      const triggers = res.trigger_words || [];
+      if (triggers.length) {
+        trigBox.classList.remove('hidden');
+        trigList.innerHTML = triggers.map((t) => `<button type="button" class="trigger-chip" data-copy-trigger="${escHtml(t)}" title="点击追加到提示词">${escHtml(t)}</button>`).join('');
+      } else {
+        trigBox.classList.add('hidden');
+      }
+
+      const files = res.files || [];
+      const filesEl = $('#lora-res-files');
+      filesEl.innerHTML = files.map((f, idx) => {
+        const roleBadge = f.role && f.role !== 'single'
+          ? `<span class="badge ${f.role === 'high' ? 'badge-indigo' : 'badge-amber'}">${escHtml(f.role)}</span>`
+          : '<span class="badge badge-neutral">single</span>';
+        const instTag = f.installed ? '<span class="badge badge-emerald">已安装</span>' : '';
+        return `
+          <label class="lora-file-row">
+            <span class="lora-file-left">
+              <input type="checkbox" class="lora-file-chk" data-file-idx="${idx}" ${!f.installed && res.compat !== 'incompatible' ? 'checked' : ''} ${f.installed ? 'disabled' : ''} />
+              <span class="lora-file-name" title="${escHtml(f.name)}">${escHtml(f.name)}</span>
+            </span>
+            <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              ${roleBadge}
+              ${instTag}
+              <span class="tabular text-muted" style="font-size:11px;">${f.size_mb ? `${f.size_mb} MB` : ''}</span>
+            </span>
+          </label>
+        `;
+      }).join('');
+
+      $('#lora-inspect-result').classList.remove('hidden');
+      const hasDownloadable = files.some((f) => !f.installed) && res.compat !== 'incompatible';
+      $('#btn-lora-download-confirm').disabled = !hasDownloadable;
+    } catch (err) {
+      showToast(err.message, 'error', '解析 LoRA 链接失败');
+    } finally {
+      $('#lora-inspect-loading').classList.add('hidden');
+    }
+  }
+
+  async function downloadSelectedLoras() {
+    const data = state.wan.inspectData;
+    if (!data) return;
+    const files = [];
+    $$('.lora-file-chk:checked').forEach((chk) => {
+      const idx = parseInt(chk.dataset.fileIdx, 10);
+      if (data.files && data.files[idx]) files.push(data.files[idx]);
+    });
+    if (!files.length) {
+      showToast('请至少勾选一个未安装的 LoRA 文件', 'warning');
+      return;
+    }
+    const token = ($('#lora-civitai-token')?.value || '').trim();
+    const btn = $('#btn-lora-download-confirm');
+    btn.disabled = true;
+    try {
+      await apiJson('/api/wan/lora/download', {
+        method: 'POST',
+        body: JSON.stringify({
+          files,
+          meta: {
+            base_model: data.base_model || '',
+            trigger_words: data.trigger_words || [],
+            source_url: data.source_url || '',
+          },
+          civitai_token: token,
+        }),
+      });
+      closeLoraModal();
+      showToast(`已开始后台下载 ${files.length} 个 LoRA 文件，可在右上角「执行中」查看进度`, 'success', 'LoRA 下载已启动');
+      loadQueue();
+    } catch (err) {
+      showToast(err.message, 'error', '启动 LoRA 下载失败');
+      btn.disabled = false;
+    }
+  }
+
+  function bindWanEvents() {
+    setWanMode('i2v');
+    updateWanAdvBadge();
+
+    $$('#wan-mode-tabs .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setWanMode(btn.dataset.wanMode));
+    });
+
+    $('#btn-wan-refresh')?.addEventListener('click', async () => {
+      await loadWanHealth(true);
+      showToast(state.wan.online ? 'Wan 引擎与 LoRA 列表已同步' : 'Wan 后端当前未连接', state.wan.online ? 'success' : 'info');
+    });
+
+    // Start & End Frame dropzones
+    const setupFrameDz = (dzSel, inpSel, slot) => {
+      const dz = $(dzSel);
+      const inp = $(inpSel);
+      if (!dz || !inp) return;
+      dz.addEventListener('click', () => inp.click());
+      inp.addEventListener('change', () => {
+        if (inp.files?.length) uploadWanFrame(inp.files[0], slot);
+        inp.value = '';
+      });
+      dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag-over'); });
+      dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag-over');
+        if (e.dataTransfer?.files?.length) uploadWanFrame(e.dataTransfer.files[0], slot);
+      });
+    };
+    setupFrameDz('#wan-start-dz', '#wan-start-input', 'start');
+    setupFrameDz('#wan-end-dz', '#wan-end-input', 'end');
+    $('#btn-clear-start-frame')?.addEventListener('click', () => { state.wan.startFrame = null; renderWanFrames(); });
+    $('#btn-clear-end-frame')?.addEventListener('click', () => { state.wan.endFrame = null; renderWanFrames(); });
+
+    // Lightning toggle syncs default steps & cfg
+    $('#wan-opt-lightning')?.addEventListener('change', (e) => {
+      const fast = e.target.checked;
+      $('#wan-steps').value = fast ? '4' : '20';
+      $('#wan-cfg').value = fast ? '1.0' : '3.5';
+      updateWanAdvBadge();
+    });
+    $('#wan-steps')?.addEventListener('input', updateWanAdvBadge);
+    $('#wan-cfg')?.addEventListener('input', updateWanAdvBadge);
+
+    // LoRA mount stack
+    $('#btn-add-lora-row')?.addEventListener('click', () => {
+      const name = $('#wan-lora-select')?.value;
+      if (!name) return;
+      if (state.wan.mountedLoras.some((l) => l.name === name)) {
+        showToast('该 LoRA 已在挂载栈中', 'info');
+        return;
+      }
+      const meta = (state.wan.loras || []).find((l) => l.name === name);
+      const role = meta?.role && ['high', 'low'].includes(meta.role) ? meta.role : 'both';
+      state.wan.mountedLoras.push({ name, strength: 0.85, target: role });
+      if (meta?.pair_name && !state.wan.mountedLoras.some((l) => l.name === meta.pair_name)) {
+        const pairRole = role === 'high' ? 'low' : 'high';
+        state.wan.mountedLoras.push({ name: meta.pair_name, strength: 0.85, target: pairRole });
+        showToast(`已自动配对挂载 ${meta.pair_name}`, 'info', '高低噪自动配对');
+      }
+      renderWanLoraStack();
+    });
+
+    $('#wan-lora-stack')?.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-remove-lora]');
+      if (!rm) return;
+      const idx = parseInt(rm.dataset.removeLora, 10);
+      if (!Number.isNaN(idx)) {
+        state.wan.mountedLoras.splice(idx, 1);
+        renderWanLoraStack();
+      }
+    });
+    $('#wan-lora-stack')?.addEventListener('input', (e) => {
+      const slider = e.target.closest('[data-lora-str]');
+      if (!slider) return;
+      const idx = parseInt(slider.dataset.loraStr, 10);
+      if (state.wan.mountedLoras[idx]) {
+        state.wan.mountedLoras[idx].strength = parseFloat(slider.value);
+        const valEl = slider.parentElement.querySelector('.lora-strength-val');
+        if (valEl) valEl.textContent = Number(slider.value).toFixed(2);
+      }
+    });
+    $('#wan-lora-stack')?.addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-lora-target]');
+      if (!sel) return;
+      const idx = parseInt(sel.dataset.loraTarget, 10);
+      if (state.wan.mountedLoras[idx]) state.wan.mountedLoras[idx].target = sel.value;
+    });
+
+    // Submit T2I / I2V
+    $('#btn-wan-generate')?.addEventListener('click', async () => {
+      if (!state.wan.online) {
+        showToast('Wan Studio 后端当前离线，无法提交任务', 'warning', '引擎离线');
+        return;
+      }
+      const prompt = ($('#wan-prompt')?.value || '').trim();
+      if (!prompt) {
+        showToast('请先输入画面或动作提示词', 'warning', '缺少提示词');
+        return;
+      }
+      const [wStr, hStr] = ($('#wan-res-preset')?.value || '480x832').split('x');
+      const width = parseInt(wStr, 10) || 480;
+      const height = parseInt(hStr, 10) || 832;
+      const common = {
+        prompt,
+        negative_prompt: ($('#wan-neg-prompt')?.value || '').trim(),
+        width,
+        height,
+        use_lightning: !!$('#wan-opt-lightning')?.checked,
+        steps: parseInt($('#wan-steps')?.value, 10) || 4,
+        cfg: parseFloat($('#wan-cfg')?.value) || 1.0,
+        shift: parseFloat($('#wan-shift')?.value) || 5.0,
+        seed: parseInt($('#wan-seed')?.value, 10),
+        loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength, target: l.target })),
+      };
+
+      const btn = $('#btn-wan-generate');
+      btn.disabled = true;
+      try {
+        let res;
+        if (state.wan.mode === 'i2v') {
+          if (!state.wan.startFrame?.filename) {
+            showToast('请先上传一张首帧参考图', 'warning', '缺少首帧图');
+            return;
+          }
+          res = await apiJson('/api/wan/generate/i2v', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...common,
+              start_image: state.wan.startFrame.filename,
+              end_image: state.wan.endFrame?.filename || null,
+              length: parseInt($('#wan-length')?.value, 10) || 81,
+              fps: 16,
+            }),
+          });
+        } else {
+          res = await apiJson('/api/wan/generate/t2i', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...common,
+              batch_size: parseInt($('#wan-batch-size')?.value, 10) || 1,
+            }),
+          });
+        }
+        if (res.job_id) {
+          state.wan.activeJobId = res.job_id;
+          state.wan.activeBatchIdx = 0;
+        }
+        showToast(`任务已提交（${res.job_id || '已入队'}），可在舞台或右上角「执行中」查看进度`, 'success', 'AI 创作已入队');
+        await loadQueue();
+      } catch (err) {
+        showToast(err.message, 'error', '提交生成失败');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Stage actions: batch thumbs, recent list, cross-tab transfer
+    $('#wan-batch-thumbs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-batch-idx]');
+      if (!btn) return;
+      state.wan.activeBatchIdx = parseInt(btn.dataset.batchIdx, 10) || 0;
+      renderWanStage();
+    });
+    $('#wan-recent-list')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-wan-preview-job]');
+      if (!card) return;
+      state.wan.activeJobId = card.dataset.wanPreviewJob;
+      state.wan.activeBatchIdx = 0;
+      renderWanStage();
+    });
+    $('#btn-open-queue-from-create')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setOpenPopover('queue');
+    });
+
+    // Use generated image as Wan start/end frame directly
+    const useStageAsFrame = async (btnEl, slot) => {
+      const mediaUrl = btnEl?.dataset.mediaUrl;
+      const mediaName = btnEl?.dataset.mediaName || 'frame.png';
+      if (!mediaUrl) return;
+      const m = mediaUrl.match(/^\/api\/wan\/media\/(outputs|inputs)\/(.+)$/);
+      if (m) {
+        try {
+          const res = await apiJson('/api/wan/use-asset', {
+            method: 'POST',
+            body: JSON.stringify({ category: m[1], rel_path: decodeURIComponent(m[2].split('?')[0]) }),
+          });
+          const obj = { filename: res.filename || mediaName, url: res.url || mediaUrl };
+          if (slot === 'start') state.wan.startFrame = obj;
+          else state.wan.endFrame = obj;
+          setWanMode('i2v');
+          renderWanFrames();
+          showToast(`已设为 Wan ${slot === 'start' ? '首帧' : '尾帧'}`, 'success');
+          return;
+        } catch (err) {
+          showToast(err.message, 'error', '设置参考帧失败');
+        }
+      }
+    };
+    $('#btn-wan-to-start')?.addEventListener('click', (e) => useStageAsFrame(e.currentTarget, 'start'));
+    $('#btn-wan-to-end')?.addEventListener('click', (e) => useStageAsFrame(e.currentTarget, 'end'));
+
+    // Send Wan/Qwen output directly to Roop face-swap workbench or heads library
+    const importStageToRoop = async (btnEl, targetCat) => {
+      const mediaUrl = btnEl?.dataset.mediaUrl;
+      const mediaName = btnEl?.dataset.mediaName || '';
+      if (!mediaUrl) return;
+      try {
+        const res = await apiJson('/api/wan-bridge/import', {
+          method: 'POST',
+          body: JSON.stringify({ media_url: mediaUrl, category: targetCat, filename: mediaName }),
+        });
+        await loadStatus();
+        if (targetCat === 'heads') {
+          state.selectedHead = res;
+          renderHeads();
+          switchTab('workspace');
+          showToast(`已设为当前 AI 人物头像：${res.name}`, 'success');
+        } else {
+          addItemsToStaging([{ ...res, instantHit: !!res.deduplicated }]);
+          switchTab('workspace');
+          showToast(`已送入换脸工作台：${res.name}`, 'success');
+        }
+      } catch (err) {
+        showToast(err.message, 'error', '导入到换脸工作台失败');
+      }
+    };
+    $('#btn-wan-to-roop')?.addEventListener('click', (e) => importStageToRoop(e.currentTarget, 'inputs'));
+    $('#btn-wan-to-head')?.addEventListener('click', (e) => importStageToRoop(e.currentTarget, 'heads'));
+
+    // Smart LoRA Modal events
+    $('#btn-open-lora-modal')?.addEventListener('click', openLoraModal);
+    $('#lora-modal-close')?.addEventListener('click', closeLoraModal);
+    $('#lora-modal-cancel')?.addEventListener('click', closeLoraModal);
+    $('#lora-modal-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('#lora-modal-backdrop')) closeLoraModal();
+    });
+    $('#btn-lora-inspect')?.addEventListener('click', inspectLoraUrl);
+    $('#lora-url-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); inspectLoraUrl(); }
+    });
+    $('#btn-lora-download-confirm')?.addEventListener('click', downloadSelectedLoras);
+    $('#btn-lora-apply-triggers')?.addEventListener('click', () => {
+      const trigs = state.wan.inspectData?.trigger_words || [];
+      if (!trigs.length) return;
+      const pEl = $('#wan-prompt');
+      const cur = (pEl.value || '').trim();
+      pEl.value = cur ? `${cur}, ${trigs.join(', ')}` : trigs.join(', ');
+      showToast('已将触发词追加到提示词', 'success');
+    });
+    $('#lora-res-triggers')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-copy-trigger]');
+      if (!chip) return;
+      const t = chip.dataset.copyTrigger;
+      const pEl = $('#wan-prompt');
+      const cur = (pEl.value || '').trim();
+      pEl.value = cur ? `${cur}, ${t}` : t;
+      showToast(`已追加触发词：${t}`, 'info');
+    });
   }
 
   // ── Bootstrap ───────────────────────────────────────────────────────────
   async function init() {
     bindEvents();
     updateAdvSummary();
-    await Promise.all([loadStatus(), loadQueue(), loadTelemetry()]);
+    const initTab = new URLSearchParams(window.location.search).get('tab');
+    if (initTab && ['workspace', 'create', 'assets'].includes(initTab)) {
+      switchTab(initTab);
+    }
+    await Promise.all([loadStatus(), loadQueue(), loadTelemetry(), loadWanHealth(true)]);
     if (state.status) {
       $('#opt-threads').value = String(state.status.default_threads || 4);
       $('#opt-face-sim').value = String(state.status.default_face_sim_dist || 0.95);
@@ -2421,6 +3254,7 @@
     setInterval(loadQueue, 2000);
     setInterval(loadTelemetry, 3000);
     setInterval(renderAutoStopRing, 1000);
+    setInterval(() => loadWanHealth(false), 15000);
   }
 
   document.addEventListener('DOMContentLoaded', init);

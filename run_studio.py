@@ -6,6 +6,7 @@ import base64
 from collections import deque
 from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -22,7 +23,9 @@ import tempfile
 import threading
 import time
 from typing import Dict, List, Optional, Tuple
+import urllib.error
 import urllib.parse
+import urllib.request
 import zipfile
 
 try:
@@ -505,6 +508,7 @@ class StudioContext:
         provider: Optional[str] = None,
         threads: int = 4,
         auth_header: Optional[str] = None,
+        wan_url: Optional[str] = None,
     ):
         self.data_dir = os.path.abspath(data_dir or SCRIPT_DIR)
         self.heads_dir = os.path.join(self.data_dir, "heads")
@@ -535,6 +539,11 @@ class StudioContext:
         self.video_encoder = detect_default_encoder(self.provider)
         self.default_threads = int(threads)
         self.auth_header = auth_header
+
+        raw_wan = wan_url if wan_url is not None else os.environ.get("WAN_BACKEND_URL", "http://127.0.0.1:7860")
+        raw_wan = (raw_wan or "").strip().rstrip("/")
+        self.wan_url: Optional[str] = None if raw_wan.lower() in ("", "none", "off", "disabled") else raw_wan
+        self._wan_offline_until: float = 0.0
 
         self.telemetry = TelemetrySampler()
         self.telemetry.start()
@@ -1530,6 +1539,10 @@ class StudioContext:
                     break
         if proc_to_kill is not None:
             terminate_process_group(proc_to_kill)
+        if msg == "未找到对应任务" and self.wan_url:
+            wan_msg = self.cancel_wan_job(job_id)
+            if wan_msg:
+                return wan_msg
         return msg
 
     def move_job(self, job_id: str, direction: str) -> bool:
@@ -1603,6 +1616,113 @@ class StudioContext:
             "download_url": build_file_url("outputs", zip_name, download=True),
         }
 
+    # -- Wan Studio Bridge (Proxy helpers, queue merge, cross-tab transfer) --
+
+    def fetch_wan_jobs(self, timeout: float = 1.2) -> List[Dict]:
+        if not self.wan_url:
+            return []
+        now = time.monotonic()
+        if now < self._wan_offline_until:
+            return []
+        try:
+            req = urllib.request.Request(f"{self.wan_url}/api/wan/jobs", method="GET")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+            raw_jobs = data.get("jobs") or []
+            out: List[Dict] = []
+            for j in raw_jobs:
+                status = str(j.get("status") or "pending")
+                elapsed_raw = j.get("elapsed")
+                if isinstance(elapsed_raw, (int, float)):
+                    elapsed_str = f"{elapsed_raw:.1f}s"
+                else:
+                    elapsed_str = str(elapsed_raw or "-")
+                out.append({
+                    "id": str(j.get("id") or ""),
+                    "filename": str(j.get("filename") or j.get("id") or "Wan Task"),
+                    "kind": str(j.get("kind") or "wan_i2v"),
+                    "head_label": str(j.get("engine") or "Wan Studio"),
+                    "engine": str(j.get("engine") or "Wan Studio"),
+                    "source": "wan",
+                    "status": status,
+                    "pct": float(j.get("pct") or 0.0),
+                    "progress": str(j.get("progress") or j.get("error") or ""),
+                    "elapsed": elapsed_str,
+                    "output_rel": None,
+                    "output_url": j.get("output_url"),
+                    "download_url": j.get("download_url") or j.get("output_url"),
+                    "outputs": j.get("outputs") or [],
+                    "log_tail": str(j.get("error") or ""),
+                    "created_at": float(j.get("created_at") or time.time()),
+                    "finished_at": j.get("finished_at"),
+                })
+            return out
+        except Exception:
+            # Back off 5s when Wan backend is offline so 2s queue polling stays 0ms-fast
+            self._wan_offline_until = now + 5.0
+            return []
+
+    def cancel_wan_job(self, job_id: str) -> Optional[str]:
+        if not self.wan_url or not job_id:
+            return None
+        try:
+            payload = json.dumps({"job_id": job_id}).encode("utf-8")
+            req = urllib.request.Request(
+                f"{self.wan_url}/api/wan/jobs/cancel",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+            return str(data.get("message") or f"已请求中止 Wan 任务 {job_id}")
+        except Exception as exc:
+            return f"取消 Wan 任务失败: {exc}"
+
+    def import_wan_media(self, media_url: str, target_category: str = "inputs", filename: str = "") -> Dict:
+        if not self.wan_url:
+            raise ValueError("未配置 Wan 后端地址")
+        if target_category not in ("inputs", "heads"):
+            target_category = "inputs"
+        if not media_url or not media_url.startswith("/api/wan/"):
+            raise ValueError("无效的 Wan 媒体地址")
+        full_url = f"{self.wan_url}{media_url}"
+        req = urllib.request.Request(full_url, method="GET")
+        with urllib.request.urlopen(req, timeout=60.0) as resp:
+            raw_bytes = resp.read()
+            if not filename:
+                parsed = urllib.parse.urlsplit(media_url)
+                filename = urllib.parse.unquote(os.path.basename(parsed.path)) or "wan_asset.png"
+        return self.save_uploaded_stream(
+            io.BytesIO(raw_bytes),
+            content_length=len(raw_bytes),
+            filename=filename,
+            category=target_category,
+            subfolder=".",
+        )
+
+    def push_asset_to_wan(self, category: str, rel_path: str) -> Dict:
+        if not self.wan_url:
+            raise ValueError("未配置 Wan 后端地址")
+        fp = self.resolve_asset_path(category, rel_path)
+        if not fp or not os.path.isfile(fp):
+            raise ValueError("源资产文件不存在")
+        fname = os.path.basename(fp)
+        with open(fp, "rb") as f:
+            raw_bytes = f.read()
+        req = urllib.request.Request(
+            f"{self.wan_url}/api/wan/upload",
+            data=raw_bytes,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Filename": urllib.parse.quote(fname),
+                "Content-Length": str(len(raw_bytes)),
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60.0) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+
     def queue_snapshot(self) -> Dict:
         now = time.time()
         with self._q_lock:
@@ -1633,6 +1753,8 @@ class StudioContext:
                     "filename": j["filename"],
                     "kind": j["kind"],
                     "head_label": j["head_label"],
+                    "engine": "Roop",
+                    "source": "roop",
                     "status": j["status"],
                     "pct": j["pct"],
                     "progress": j["progress"],
@@ -1644,6 +1766,25 @@ class StudioContext:
                     "created_at": j["created_at"],
                     "finished_at": j["finished_at"],
                 })
+
+        # Merge live Wan/Qwen/LoRA jobs when Wan backend is online
+        wan_jobs = self.fetch_wan_jobs()
+        if wan_jobs:
+            all_jobs = jobs_out + wan_jobs
+            r_all = [x for x in all_jobs if x["status"] == "running"]
+            p_all = [x for x in all_jobs if x["status"] == "pending"]
+            f_all = [x for x in all_jobs if x["status"] not in ("running", "pending")]
+            f_all.sort(key=lambda x: x.get("finished_at") or x.get("created_at") or 0, reverse=True)
+            jobs_out = r_all + p_all + f_all
+            done_cnt = sum(1 for x in f_all if x["status"] == "done")
+            return {
+                "active_count": len(r_all) + len(p_all),
+                "running_count": len(r_all),
+                "pending_count": len(p_all),
+                "done_count": done_cnt,
+                "retention_hours": 24,
+                "jobs": jobs_out,
+            }
 
         done_cnt = sum(1 for j in finished if j["status"] == "done")
         return {
@@ -1802,12 +1943,97 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _proxy_wan(self, method: str, head_only: bool = False) -> None:
+        """Transparent zero-dependency streaming reverse proxy for /api/wan/* -> WAN_BACKEND_URL."""
+        wan_url = self.ctx.wan_url
+        if not wan_url:
+            self._send_json({"ok": False, "offline": True, "online": False, "error": "Wan Studio 后端未启用"}, status=200)
+            return
+
+        parsed_dst = urllib.parse.urlsplit(wan_url)
+        host = parsed_dst.hostname or "127.0.0.1"
+        port = parsed_dst.port or (443 if parsed_dst.scheme == "https" else 80)
+        base_path = parsed_dst.path.rstrip("/")
+        target_path = base_path + self.path
+
+        fwd_headers = {}
+        for h in ("Content-Type", "Content-Length", "Range", "X-Filename", "Accept", "If-None-Match", "If-Modified-Since"):
+            val = self.headers.get(h)
+            if val is not None:
+                fwd_headers[h] = val
+
+        body_bytes = None
+        if method == "POST":
+            clen = int(self.headers.get("Content-Length") or "0")
+            if clen > 0:
+                body_bytes = self.rfile.read(clen)
+
+        is_health = self.path.startswith("/api/wan/health")
+        timeout = 3.0 if is_health else 120.0
+        conn = None
+        try:
+            if parsed_dst.scheme == "https":
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            conn.request(method, target_path, body=body_bytes, headers=fwd_headers)
+            resp = conn.getresponse()
+
+            self.ctx._wan_offline_until = 0.0
+            self.send_response(resp.status)
+            hop_by_hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
+            has_clen = False
+            for k, v in resp.getheaders():
+                kl = k.lower()
+                if kl in hop_by_hop:
+                    continue
+                if kl == "content-length":
+                    has_clen = True
+                self.send_header(k, v)
+            if not has_clen:
+                payload = resp.read() if not head_only else b""
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                if not head_only and payload:
+                    self.wfile.write(payload)
+                return
+
+            self.end_headers()
+            if head_only:
+                return
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            self.ctx._wan_offline_until = time.monotonic() + 5.0
+            if self.path.startswith("/api/wan/media/"):
+                self._send_error_json("Wan 后端当前离线，无法读取媒体流", status=503)
+            else:
+                self._send_json(
+                    {"ok": False, "offline": True, "online": False, "error": f"Wan Studio 后端离线 ({exc})"},
+                    status=200,
+                )
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
     def _handle_get_or_head(self, head_only: bool = False) -> None:
         if not self._check_auth():
             return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/wan/"):
+            self._proxy_wan("HEAD" if head_only else "GET", head_only=head_only)
+            return
 
         # Static entry & frontend assets
         if path in ("/", "/index.html"):
@@ -1944,6 +2170,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         try:
+            if path.startswith("/api/wan/"):
+                self._proxy_wan("POST", head_only=False)
+                return
+
             # Binary streaming upload
             if path == "/api/upload":
                 content_length = int(self.headers.get("Content-Length") or "0")
@@ -2069,6 +2299,23 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "auto_stop": info})
                 return
 
+            if path == "/api/wan-bridge/import":
+                res = self.ctx.import_wan_media(
+                    media_url=str(body.get("media_url") or ""),
+                    target_category=str(body.get("category") or "inputs"),
+                    filename=str(body.get("filename") or ""),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/wan-bridge/push":
+                res = self.ctx.push_asset_to_wan(
+                    category=str(body.get("category") or "outputs"),
+                    rel_path=str(body.get("rel_path") or ""),
+                )
+                self._send_json(res)
+                return
+
             self._send_error_json("接口不存在", status=404)
         except ValueError as exc:
             self._send_error_json(str(exc), status=400)
@@ -2090,6 +2337,7 @@ def parse_args():
     parser.add_argument("--threads", type=int, default=4, help="Default execution threads (default: 4)")
     parser.add_argument("--data-dir", type=str, default=None, help="Optional custom data root for heads/inputs/outputs")
     parser.add_argument("--auth", type=str, default=None, help="Optional Basic Auth in 'user:password' format")
+    parser.add_argument("--wan-url", type=str, default=None, help="Optional Wan Studio backend URL (default: env WAN_BACKEND_URL or http://127.0.0.1:7860)")
     return parser.parse_args()
 
 
@@ -2105,6 +2353,7 @@ def main():
         provider=args.provider,
         threads=args.threads,
         auth_header=auth_header,
+        wan_url=args.wan_url,
     )
     server = StudioHTTPServer((args.host, args.port), StudioRequestHandler, ctx)
     print(

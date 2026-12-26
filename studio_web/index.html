@@ -26,8 +26,13 @@
 
       <nav class="nav-tabs" role="tablist" aria-label="主功能切换">
         <button type="button" class="nav-tab active" data-tab="workspace" role="tab" aria-selected="true">
-          <span class="tab-emoji" aria-hidden="true">🎬</span>
+          <span class="tab-emoji" aria-hidden="true">🎭</span>
           <span>换脸工作台</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="create" role="tab" aria-selected="false">
+          <span class="tab-emoji" aria-hidden="true">✨</span>
+          <span>AI 创作</span>
+          <span class="nav-dot offline" id="nav-wan-dot" title="Wan Studio 后端状态"></span>
         </button>
         <button type="button" class="nav-tab" data-tab="assets" role="tab" aria-selected="false">
           <span class="tab-emoji" aria-hidden="true">🗂️</span>
@@ -416,7 +421,234 @@
     </main>
   </div>
 
-  <!-- ══════════════ VIEW 2: Asset Library ══════════════ -->
+  <!-- ══════════════ VIEW 2: AI Creation Workbench (Wan 2.2 + Qwen-Image) ══════════════ -->
+  <div id="view-create" class="view-shell view-create">
+    <div class="create-toolbar panel">
+      <div class="segmented" id="wan-mode-tabs" role="tablist">
+        <button type="button" class="seg-btn active" data-wan-mode="i2v">🎬 Wan 2.2 视频生成（I2V / 首尾帧）</button>
+        <button type="button" class="seg-btn" data-wan-mode="t2i">🖼️ Qwen-Image 文生图</button>
+      </div>
+
+      <div class="create-toolbar-right">
+        <span class="badge badge-neutral" id="wan-status-badge">检测引擎中...</span>
+        <button type="button" class="icon-btn" id="btn-wan-refresh" title="刷新 Wan 引擎与 LoRA 列表">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+        <a class="btn-subtle btn-sm btn-comfy-pro disabled" id="btn-comfy-pro" href="#" target="_blank" rel="noopener noreferrer" aria-disabled="true" title="等待 ComfyUI 专业模式地址就绪">
+          <span>专业模式 · ComfyUI</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="create-body">
+      <!-- Left Fixed Config Sidebar (352px) -->
+      <aside class="sidebar create-sidebar">
+        <div class="wan-offline-banner hidden" id="wan-offline-banner">
+          <div class="wan-off-title">Wan Studio 引擎当前离线</div>
+          <p class="wan-off-desc">当前仅运行换脸服务（或尚未连接 A100 Wan 后端）。换脸工作台与资产库不受任何影响；启动 Wan 后端后点击右上角刷新即可自动接入。</p>
+        </div>
+
+        <!-- Wan 2.2 Start / End Frame Dropzones -->
+        <div class="sb-section" id="wan-frames-section">
+          <div class="sb-head">
+            <span class="sb-title">参考帧（单图 I2V / 首尾帧 FLF2V）</span>
+          </div>
+          <div class="frame-pair-grid">
+            <div class="frame-slot">
+              <div class="frame-slot-head">
+                <span class="field-label">首帧图 <em class="req-star">*</em></span>
+                <button type="button" class="link-btn text-muted hidden" id="btn-clear-start-frame">清除</button>
+              </div>
+              <div class="frame-dropzone" id="wan-start-dz" tabindex="0" role="button" aria-label="上传 Wan 首帧图">
+                <img id="wan-start-img" class="frame-preview hidden" alt="首帧预览" />
+                <div class="frame-empty" id="wan-start-empty">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  <span>点击或拖入首帧</span>
+                </div>
+                <input type="file" id="wan-start-input" accept="image/*" hidden />
+              </div>
+            </div>
+
+            <div class="frame-slot">
+              <div class="frame-slot-head">
+                <span class="field-label">尾帧图（可选）</span>
+                <button type="button" class="link-btn text-muted hidden" id="btn-clear-end-frame">清除</button>
+              </div>
+              <div class="frame-dropzone" id="wan-end-dz" tabindex="0" role="button" aria-label="上传 Wan 尾帧图">
+                <img id="wan-end-img" class="frame-preview hidden" alt="尾帧预览" />
+                <div class="frame-empty" id="wan-end-empty">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  <span>可选 · 启首尾帧</span>
+                </div>
+                <input type="file" id="wan-end-input" accept="image/*" hidden />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Prompt Input -->
+        <div class="sb-section">
+          <div class="field-row">
+            <label class="field-label" for="wan-prompt">画面 / 动作提示词 (Prompt)</label>
+            <textarea id="wan-prompt" class="textarea-input" rows="3" placeholder="描述主体动作、镜头运动、光影氛围（英文效果更佳）..."></textarea>
+          </div>
+          <details class="sb-accordion mt-8">
+            <summary class="sb-acc-summary">
+              <span class="sb-acc-title">负向提示词 (Negative)</span>
+              <span class="badge badge-neutral">可选</span>
+            </summary>
+            <div class="sb-acc-body">
+              <textarea id="wan-neg-prompt" class="textarea-input" rows="2" placeholder="blurry, low quality, deformed hands, watermark..."></textarea>
+            </div>
+          </details>
+        </div>
+
+        <!-- Core Generation Params -->
+        <div class="sb-section">
+          <div class="param-grid-2">
+            <div class="field-row">
+              <label class="field-label" for="wan-res-preset">画幅分辨率</label>
+              <select id="wan-res-preset" class="select-input select-sm"></select>
+            </div>
+            <div class="field-row" id="wan-length-row">
+              <label class="field-label" for="wan-length">视频帧数 (16fps)</label>
+              <select id="wan-length" class="select-input select-sm">
+                <option value="49">49 帧 (~3 秒)</option>
+                <option value="81" selected>81 帧 (~5 秒)</option>
+                <option value="113">113 帧 (~7 秒)</option>
+              </select>
+            </div>
+            <div class="field-row hidden" id="wan-batch-row">
+              <label class="field-label" for="wan-batch-size">生成张数</label>
+              <select id="wan-batch-size" class="select-input select-sm">
+                <option value="1" selected>1 张</option>
+                <option value="2">2 张</option>
+                <option value="4">4 张</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toggle-list mt-8">
+            <label class="toggle-row">
+              <div class="toggle-text">
+                <strong>4 步极速加速 (Lightning)</strong>
+                <span>自动挂载内置加速 LoRA，速度提升 5×</span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="wan-opt-lightning" checked />
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <!-- LoRA Stack + Civitai Smart Loader -->
+        <div class="sb-section">
+          <div class="sb-head">
+            <span class="sb-title">LoRA 挂载栈</span>
+            <button type="button" class="link-btn" id="btn-open-lora-modal">+ 粘贴链接添加 LoRA</button>
+          </div>
+          <div class="lora-picker-row">
+            <select id="wan-lora-select" class="select-input select-sm">
+              <option value="">暂无已安装 LoRA</option>
+            </select>
+            <button type="button" class="btn-subtle btn-xs" id="btn-add-lora-row">+ 挂载</button>
+          </div>
+          <div class="lora-stack-list" id="wan-lora-stack"></div>
+        </div>
+
+        <!-- Advanced Sampling Accordion -->
+        <details class="sb-accordion">
+          <summary class="sb-acc-summary">
+            <span class="sb-acc-title">高级采样参数</span>
+            <span class="badge badge-neutral tabular" id="wan-adv-badge">4 步 · CFG 1.0</span>
+          </summary>
+          <div class="sb-acc-body">
+            <div class="param-grid-2">
+              <div class="field-row">
+                <label class="field-label" for="wan-steps">采样步数 (Steps)</label>
+                <input type="number" id="wan-steps" class="input-sm tabular" value="4" min="1" max="50" />
+              </div>
+              <div class="field-row">
+                <label class="field-label" for="wan-cfg">引导强度 (CFG)</label>
+                <input type="number" id="wan-cfg" class="input-sm tabular" value="1.0" min="0.5" max="15" step="0.1" />
+              </div>
+              <div class="field-row">
+                <label class="field-label" for="wan-shift">采样 Shift</label>
+                <input type="number" id="wan-shift" class="input-sm tabular" value="5.0" min="1" max="12" step="0.5" />
+              </div>
+              <div class="field-row">
+                <label class="field-label" for="wan-seed">随机种子 (-1 随机)</label>
+                <input type="number" id="wan-seed" class="input-sm tabular" value="-1" />
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <div class="create-submit-bar">
+          <button type="button" class="btn-primary btn-lg w-full" id="btn-wan-generate">
+            <span id="btn-wan-generate-label">✨ 开始生成视频 (Wan 2.2)</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Right Cinema Stage + Recent Creations -->
+      <section class="panel stage-panel create-stage-panel">
+        <div class="stage-head">
+          <div class="stage-head-left">
+            <span class="stage-tag hidden" id="wan-stage-tag">已生成</span>
+            <h2 class="panel-title truncate" id="wan-stage-title">AI 创作实时舞台</h2>
+          </div>
+          <div class="stage-head-actions">
+            <button type="button" class="btn-subtle btn-xs hidden" id="btn-wan-to-start">设为首帧</button>
+            <button type="button" class="btn-subtle btn-xs hidden" id="btn-wan-to-end">设为尾帧</button>
+            <button type="button" class="btn-subtle btn-xs hidden" id="btn-wan-to-roop">⚡ 送去换脸</button>
+            <button type="button" class="btn-subtle btn-xs hidden" id="btn-wan-to-head">设为头像</button>
+            <a class="btn-emerald btn-xs hidden" id="btn-wan-stage-dl" href="#" download>下载</a>
+          </div>
+        </div>
+
+        <div class="stage-viewport" id="wan-stage-viewport">
+          <div class="stage-welcome" id="wan-stage-welcome">
+            <div class="welcome-badge">✨ Wan 2.2 I2V/FLF2V · Qwen-Image T2I</div>
+            <h3>文生图、图生视频与换脸一站闭环</h3>
+            <p>支持直接粘贴 Civitai 链接自动检测兼容性并配对下载 LoRA；生成的图片可一键设为首/尾帧或直接送去换脸。</p>
+          </div>
+
+          <div class="stage-running hidden" id="wan-stage-running">
+            <div class="running-chip">
+              <span class="pulse-dot"></span>
+              <span id="wan-run-id">生成中</span>
+            </div>
+            <div class="running-pct tabular" id="wan-run-pct">0%</div>
+            <div class="running-file truncate" id="wan-run-file">正在调度 ComfyUI 节点...</div>
+            <div class="stage-prog-track">
+              <div class="stage-prog-fill" id="wan-run-bar" style="width:0%"></div>
+            </div>
+            <div class="running-meta" id="wan-run-meta">等待 GPU 推理...</div>
+          </div>
+
+          <img id="wan-stage-img" class="stage-media hidden" alt="AI 生成图片预览" />
+          <video id="wan-stage-video" class="stage-media hidden" controls playsinline loop preload="metadata"></video>
+        </div>
+
+        <div class="wan-batch-thumbs hidden" id="wan-batch-thumbs"></div>
+
+        <div class="recent-strip">
+          <div class="recent-head">
+            <span class="recent-title">最近 AI 创作任务</span>
+            <button type="button" class="link-btn" id="btn-open-queue-from-create">查看全部队列 →</button>
+          </div>
+          <div class="recent-list" id="wan-recent-list">
+            <div class="recent-empty">提交 Wan 视频或 Qwen 文生图任务后，此处实时呈现生成进度与成品</div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ══════════════ VIEW 3: Asset Library ══════════════ -->
   <div id="view-assets" class="view-shell view-assets">
     <!-- Top Compact Toolbar -->
     <div class="assets-toolbar panel">
@@ -503,6 +735,10 @@
           <div class="insp-actions">
             <button type="button" class="btn-primary w-full" id="btn-insp-load">⚡ 载入到工作台</button>
             <button type="button" class="btn-subtle btn-sm w-full hidden" id="btn-insp-add-extra">+ 加入多图平均脸参考图</button>
+            <div class="insp-wan-row hidden" id="insp-wan-actions">
+              <button type="button" class="btn-subtle btn-sm" id="btn-insp-wan-start">🎬 设为 Wan 首帧</button>
+              <button type="button" class="btn-subtle btn-sm" id="btn-insp-wan-end">🎬 设为 Wan 尾帧</button>
+            </div>
             <div class="insp-sub-actions">
               <a class="btn-subtle btn-sm" id="btn-insp-download" href="#" download>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -538,6 +774,64 @@
       <div class="modal-foot">
         <button type="button" class="btn-ghost btn-sm" id="modal-cancel">取消</button>
         <button type="button" class="btn-primary btn-sm" id="modal-confirm">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ Civitai / HF Smart LoRA Modal ══════════════ -->
+  <div class="modal-backdrop hidden" id="lora-modal-backdrop" role="dialog" aria-modal="true" aria-label="粘贴链接添加 LoRA">
+    <div class="modal-card lora-modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 class="modal-title">粘贴链接添加 LoRA（自动兼容性检测）</h3>
+          <div class="modal-sub" id="lora-modal-target-hint">当前目标引擎：Wan 2.2 I2V-A14B</div>
+        </div>
+        <button type="button" class="icon-btn" id="lora-modal-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body lora-modal-body">
+        <div class="lora-url-row">
+          <input type="url" id="lora-url-input" class="text-input" placeholder="粘贴 Civitai 页面链接（如 civitai.com/models/2371603）或直链 / HF 链接" autocomplete="off" />
+          <button type="button" class="btn-primary btn-sm" id="btn-lora-inspect">解析链接</button>
+        </div>
+        <details class="lora-token-acc">
+          <summary>可选：Civitai API Token（部分限制模型需填写，仅保存在本地浏览器）</summary>
+          <input type="password" id="lora-civitai-token" class="input-sm w-full mt-8" placeholder="输入 Civitai API Key（可选）" autocomplete="off" />
+        </details>
+
+        <div class="lora-inspect-loading hidden" id="lora-inspect-loading">正在请求远端元数据并校验底模兼容性...</div>
+
+        <div class="lora-inspect-result hidden" id="lora-inspect-result">
+          <div class="lora-meta-head">
+            <img id="lora-res-thumb" class="lora-res-thumb hidden" alt="LoRA 预览" />
+            <div class="lora-meta-info">
+              <div class="lora-meta-title-row">
+                <strong id="lora-res-name">-</strong>
+                <span class="compat-badge" id="lora-res-compat">-</span>
+              </div>
+              <div class="lora-meta-sub" id="lora-res-base">-</div>
+              <div class="lora-meta-reason" id="lora-res-reason">-</div>
+            </div>
+          </div>
+
+          <div class="lora-triggers-box hidden" id="lora-res-triggers-box">
+            <div class="lora-sub-head">
+              <span>触发词 (Trigger Words)</span>
+              <button type="button" class="link-btn" id="btn-lora-apply-triggers">+ 追加到提示词</button>
+            </div>
+            <div class="lora-triggers-list" id="lora-res-triggers"></div>
+          </div>
+
+          <div class="lora-files-box">
+            <div class="lora-sub-head">
+              <span>可下载文件清单（已自动识别 high / low 配对）</span>
+            </div>
+            <div class="lora-files-list" id="lora-res-files"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-ghost btn-sm" id="lora-modal-cancel">取消</button>
+        <button type="button" class="btn-emerald btn-sm" id="btn-lora-download-confirm" disabled>下载并安装选中文件</button>
       </div>
     </div>
   </div>
