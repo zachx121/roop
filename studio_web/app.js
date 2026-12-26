@@ -50,15 +50,17 @@
     prevQueueActiveCount: null,
     notifyEnabled: false,
 
-    // AI Creation (Wan 2.2 + Qwen-Image + Qwen-Edit) state
+    // AI Creation (Wan 2.2 + Qwen-Image + Qwen-Edit + Wan Animate) state
     wan: {
       online: false,
       health: null,
-      mode: 'i2v', // 'i2v' | 't2i' | 'edit'
+      mode: 'i2v', // 'i2v' | 't2i' | 'edit' | 'animate'
       startFrame: null, // { filename, url }
       endFrame: null,   // { filename, url }
       editImages: [null, null, null], // [{ filename, url } | null, ...]
       editPreset: null,
+      animateImage: null, // { filename, url }
+      animateVideo: null, // { filename, url }
       loras: [],        // all installed loras from /api/wan/loras
       mountedLoras: [], // [{ name, strength, target, pair_name }]
       activeJobId: null,
@@ -96,6 +98,7 @@
     if (kind === 'archive') return '压缩包';
     if (kind === 'wan_i2v') return 'Wan 视频';
     if (kind === 'wan_flf2v') return 'Wan 首尾帧';
+    if (kind === 'wan_animate') return '动作迁移';
     if (kind === 'qwen_t2i') return 'Qwen 生图';
     if (kind === 'qwen_edit') return 'Qwen 编辑';
     if (kind === 'lora_download') return 'LoRA 下载';
@@ -2518,11 +2521,21 @@
     bfs: {
       label: 'BFS 锁脸换头',
       prompt: 'Replace the head and face of the person in image 1 with the exact head, facial features, and hairstyle from image 2, seamless skin tone and neck blending, realistic studio lighting, high fidelity',
-      preferSlow: true,
+      preferSlow: false,
       wantBfsLora: true,
     },
   };
   const BFS_HEAD_LORA = 'bfs_head_v4_qwen_image_edit_2509.safetensors';
+  const I2V_LENGTH_OPTIONS = [
+    { val: '49', label: '49 帧 (~3 秒)' },
+    { val: '81', label: '81 帧 (~5 秒)', selected: true },
+    { val: '113', label: '113 帧 (~7 秒)' },
+  ];
+  const ANIMATE_LENGTH_OPTIONS = [
+    { val: '77', label: '77 帧 (~4.8s 推荐)', selected: true },
+    { val: '113', label: '113 帧 (~7s)' },
+    { val: '149', label: '149 帧 (~9.3s)' },
+  ];
 
   function updateWanAdvBadge() {
     const steps = $('#wan-steps')?.value || '4';
@@ -2532,45 +2545,78 @@
   }
 
   function setWanMode(mode) {
-    state.wan.mode = ['i2v', 't2i', 'edit'].includes(mode) ? mode : 'i2v';
+    state.wan.mode = ['i2v', 't2i', 'edit', 'animate'].includes(mode) ? mode : 'i2v';
     $$('#wan-mode-tabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wanMode === state.wan.mode));
     const isI2V = state.wan.mode === 'i2v';
     const isT2I = state.wan.mode === 't2i';
     const isEdit = state.wan.mode === 'edit';
+    const isAnimate = state.wan.mode === 'animate';
 
     $('#wan-frames-section')?.classList.toggle('hidden', !isI2V);
     $('#wan-edit-section')?.classList.toggle('hidden', !isEdit);
-    $('#wan-length-row')?.classList.toggle('hidden', !isI2V);
+    $('#wan-animate-section')?.classList.toggle('hidden', !isAnimate);
+    $('#wan-length-row')?.classList.toggle('hidden', !(isI2V || isAnimate));
     $('#wan-batch-row')?.classList.toggle('hidden', !isT2I);
+    $('#wan-keep-audio-row')?.classList.toggle('hidden', !isAnimate);
     $('#wan-res-preset')?.closest('.param-grid-2')?.classList.toggle('single-col', isEdit);
+
+    const lenSel = $('#wan-length');
+    if (lenSel && (isI2V || isAnimate)) {
+      const opts = isAnimate ? ANIMATE_LENGTH_OPTIONS : I2V_LENGTH_OPTIONS;
+      lenSel.innerHTML = opts.map((o) => `<option value="${o.val}" ${o.selected ? 'selected' : ''}>${o.label}</option>`).join('');
+    }
 
     const resSel = $('#wan-res-preset');
     if (resSel) {
-      const presets = isI2V ? WAN_I2V_PRESETS : (isEdit ? QWEN_EDIT_PRESETS : QWEN_T2I_PRESETS);
+      const presets = (isI2V || isAnimate) ? WAN_I2V_PRESETS : (isEdit ? QWEN_EDIT_PRESETS : QWEN_T2I_PRESETS);
       resSel.innerHTML = presets.map((p) => `<option value="${p.val}">${p.label}</option>`).join('');
+    }
+    const promptEl = $('#wan-prompt');
+    if (promptEl) {
+      promptEl.placeholder = isAnimate
+        ? '可选：补充光影、场景或服装风格描述（留空按原舞蹈视频动作驱动）...'
+        : '描述主体动作、镜头运动、光影氛围（英文效果更佳）...';
     }
     const genLbl = $('#btn-wan-generate-label');
     if (genLbl) {
       genLbl.textContent = isI2V
         ? '✨ 开始生成视频 (Wan 2.2)'
-        : (isEdit ? '🎨 开始多图换装 / 视图 (Qwen-Edit)' : '✨ 开始文生图 (Qwen-Image)');
+        : (isAnimate
+          ? '💃 开始动作迁移 (Wan Animate)'
+          : (isEdit ? '🎨 开始多图换装 / 视图 (Qwen-Edit)' : '✨ 开始文生图 (Qwen-Image)'));
+    }
+    const lightTitle = $('#wan-lightning-title');
+    if (lightTitle) {
+      lightTitle.textContent = isAnimate ? '6 步极速加速 (LightX2V)' : '4 步极速加速 (Lightning)';
     }
     const lightDesc = $('#wan-lightning-desc');
     if (lightDesc) {
-      lightDesc.textContent = isEdit
-        ? '开：4 步极速 (~11s) · 关：20 步高保真'
-        : '自动挂载内置加速 LoRA，速度提升 5×';
+      lightDesc.textContent = isAnimate
+        ? '开：6 步 LightX2V 极速 · 关：20 步精修'
+        : (isEdit
+          ? '开：4 步极速 (~11s) · 关：20 步高保真'
+          : '自动挂载内置加速 LoRA，速度提升 5×');
+    }
+    const fastOn = !!$('#wan-opt-lightning')?.checked;
+    if ($('#wan-steps')) {
+      $('#wan-steps').value = fastOn ? (isAnimate ? '6' : '4') : '20';
+    }
+    if ($('#wan-cfg')) {
+      $('#wan-cfg').value = fastOn ? '1.0' : '3.5';
     }
     const hint = $('#lora-modal-target-hint');
     if (hint) {
       hint.textContent = isI2V
         ? '当前目标引擎：Wan 2.2 I2V-A14B'
-        : (isEdit ? '当前目标引擎：Qwen-Image-Edit-2509' : '当前目标引擎：Qwen-Image T2I');
+        : (isAnimate
+          ? '当前目标引擎：Wan 2.2 Animate-14B'
+          : (isEdit ? '当前目标引擎：Qwen-Image-Edit-2509' : '当前目标引擎：Qwen-Image T2I'));
     }
     const shiftEl = $('#wan-shift');
     if (shiftEl) {
-      shiftEl.value = isI2V ? '5.0' : '3.0';
+      shiftEl.value = isAnimate ? '8.0' : (isI2V ? '5.0' : '3.0');
     }
+    updateWanAdvBadge();
     renderWanPackReadiness();
     renderWanLoraStack();
   }
@@ -2578,6 +2624,7 @@
   function modeToPackId(mode) {
     if (mode === 'i2v') return 'wan22_i2v';
     if (mode === 'edit') return 'qwen_image_edit';
+    if (mode === 'animate') return 'wan22_animate';
     return 'qwen_image';
   }
 
@@ -2599,6 +2646,7 @@
       i2v: ['#wan-dot-i2v', 'wan22_i2v'],
       t2i: ['#wan-dot-t2i', 'qwen_image'],
       edit: ['#wan-dot-edit', 'qwen_image_edit'],
+      animate: ['#wan-dot-animate', 'wan22_animate'],
     };
     for (const [, [sel, pack]] of Object.entries(dotMap)) {
       const dot = $(sel);
@@ -2615,9 +2663,56 @@
         wan22_i2v: 'Wan 2.2 视频底模未预载 · 点生成自动补拉',
         qwen_image: 'Qwen 文生图底模未预载 · 点生成自动补拉',
         qwen_image_edit: 'Qwen-Edit 底模未预载 · 点生成自动补拉',
+        wan22_animate: 'Wan Animate 底模未预载 · 点生成自动补拉',
       };
       const txt = $('#wan-pack-notice-text');
       if (txt) txt.textContent = nameMap[curPack] || '底模未预载 · 点生成自动补拉';
+    }
+  }
+
+  function renderWanAnimateSlots() {
+    const imgItem = state.wan.animateImage;
+    const imgDz = $('#wan-animate-img-dz');
+    const imgEl = $('#wan-animate-img-preview');
+    const imgEmpty = $('#wan-animate-img-empty');
+    const imgClr = $('#btn-clear-animate-img');
+    if (imgDz) {
+      if (imgItem && imgItem.url) {
+        imgDz.classList.add('has-image');
+        imgEl.src = imgItem.url;
+        imgEl.classList.remove('hidden');
+        imgEmpty.classList.add('hidden');
+        imgClr?.classList.remove('hidden');
+      } else {
+        imgDz.classList.remove('has-image');
+        imgEl.classList.add('hidden');
+        imgEmpty.classList.remove('hidden');
+        imgClr?.classList.add('hidden');
+      }
+    }
+
+    const vidItem = state.wan.animateVideo;
+    const vidDz = $('#wan-animate-vid-dz');
+    const vidEl = $('#wan-animate-vid-preview');
+    const vidEmpty = $('#wan-animate-vid-empty');
+    const vidClr = $('#btn-clear-animate-vid');
+    if (vidDz) {
+      if (vidItem && vidItem.url) {
+        vidDz.classList.add('has-image');
+        if (vidEl.dataset.src !== vidItem.url) {
+          vidEl.dataset.src = vidItem.url;
+          vidEl.src = vidItem.url;
+        }
+        vidEl.classList.remove('hidden');
+        vidEmpty.classList.add('hidden');
+        vidClr?.classList.remove('hidden');
+      } else {
+        vidDz.classList.remove('has-image');
+        vidEl.pause();
+        vidEl.classList.add('hidden');
+        vidEmpty.classList.remove('hidden');
+        vidClr?.classList.add('hidden');
+      }
     }
   }
 
@@ -2811,6 +2906,14 @@
         state.wan.endFrame = frameObj;
         renderWanFrames();
         showToast(`已载入尾帧：${file.name}`, 'success');
+      } else if (slot === 'animate_img') {
+        state.wan.animateImage = frameObj;
+        renderWanAnimateSlots();
+        showToast(`已载入人物参考图：${file.name}`, 'success');
+      } else if (slot === 'animate_vid') {
+        state.wan.animateVideo = frameObj;
+        renderWanAnimateSlots();
+        showToast(`已载入舞蹈参考视频：${file.name}`, 'success');
       } else if (typeof slot === 'number' && slot >= 0 && slot < 3) {
         state.wan.editImages[slot] = frameObj;
         renderWanEditSlots();
@@ -2913,6 +3016,88 @@
     loadPickerCat(pickCat);
   }
 
+  async function openAnimateAssetPickerModal() {
+    let pickCat = 'heads';
+    openModal({
+      title: '从资产库导入动作迁移素材',
+      bodyHtml: `
+        <div class="edit-picker-bar">
+          <div class="segmented" id="anim-picker-cats">
+            <button type="button" class="seg-btn active" data-acat="heads">AI 人物库 (图)</button>
+            <button type="button" class="seg-btn" data-acat="inputs">上传素材 (图/视频)</button>
+            <button type="button" class="seg-btn" data-acat="outputs">生成产物 (图/视频)</button>
+          </div>
+        </div>
+        <div class="edit-picker-grid" id="anim-picker-grid">
+          <div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">正在加载资产...</div>
+        </div>
+      `,
+      confirmText: '关闭',
+      onConfirm: () => true,
+    });
+
+    const loadCat = async (cat) => {
+      pickCat = cat;
+      $$('#anim-picker-cats .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.acat === cat));
+      const grid = $('#anim-picker-grid');
+      if (!grid) return;
+      grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">加载中...</div>';
+      try {
+        const res = await apiJson(`/api/assets?category=${encodeURIComponent(cat)}&folder=all`);
+        const items = (res.items || []).filter((it) => it.kind === 'image' || it.kind === 'video');
+        if (!items.length) {
+          grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">该分类下暂无图片或视频资产</div>';
+          return;
+        }
+        grid.innerHTML = items.slice(0, 48).map((it) => `
+          <button type="button" class="edit-picker-card" data-apick-rel="${escHtml(it.rel_path)}" data-apick-kind="${escHtml(it.kind)}" data-apick-name="${escHtml(it.name)}" data-apick-url="${escHtml(it.url)}">
+            <img src="${escHtml(it.thumb_url || it.url)}" alt="${escHtml(it.name)}" loading="lazy" />
+            <span title="${escHtml(it.name)}">${it.kind === 'video' ? '🎬 ' : ''}${escHtml(it.name)}</span>
+          </button>
+        `).join('');
+      } catch (err) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--rose);">${escHtml(err.message)}</div>`;
+      }
+    };
+
+    $('#anim-picker-cats')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-acat]');
+      if (btn) loadCat(btn.dataset.acat);
+    });
+
+    $('#anim-picker-grid')?.addEventListener('click', async (e) => {
+      const card = e.target.closest('[data-apick-rel]');
+      if (!card) return;
+      const rel = card.dataset.apickRel;
+      const kind = card.dataset.apickKind;
+      const name = card.dataset.apickName;
+      const fallbackUrl = card.dataset.apickUrl;
+      try {
+        let obj = { filename: name, url: fallbackUrl };
+        if (state.wan.online) {
+          const res = await apiJson('/api/wan-bridge/push', {
+            method: 'POST',
+            body: JSON.stringify({ category: pickCat, rel_path: rel }),
+          });
+          obj = { filename: res.filename || res.name || name, url: res.url || fallbackUrl };
+        }
+        if (kind === 'video') {
+          state.wan.animateVideo = obj;
+          showToast(`已导入舞蹈参考视频：${name}`, 'success');
+        } else {
+          state.wan.animateImage = obj;
+          showToast(`已导入人物参考图：${name}`, 'success');
+        }
+        renderWanAnimateSlots();
+        closeModal();
+      } catch (err) {
+        showToast(err.message, 'error', '导入素材失败');
+      }
+    });
+
+    loadCat(pickCat);
+  }
+
   function renderWanStage() {
     const wanJobs = (state.queue.jobs || []).filter((j) => j.source === 'wan' && j.kind !== 'lora_download');
     const recentWrap = $('#wan-recent-list');
@@ -3007,7 +3192,7 @@
       const curOut = outs[idx];
       const mediaUrl = typeof curOut === 'string' ? curOut : (curOut.url || job.output_url);
       const mediaName = typeof curOut === 'string' ? job.filename : (curOut.filename || job.filename);
-      const isVid = job.kind === 'wan_i2v' || job.kind === 'wan_flf2v' || /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
+      const isVid = job.kind === 'wan_i2v' || job.kind === 'wan_flf2v' || job.kind === 'wan_animate' || /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
 
       tag.textContent = isVid ? '已生成视频' : '已生成图片';
       tag.className = 'stage-tag done';
@@ -3231,6 +3416,13 @@
     $('#btn-clear-start-frame')?.addEventListener('click', () => { state.wan.startFrame = null; renderWanFrames(); });
     $('#btn-clear-end-frame')?.addEventListener('click', () => { state.wan.endFrame = null; renderWanFrames(); });
 
+    // Wan Animate dropzones + asset picker
+    setupFrameDz('#wan-animate-img-dz', '#wan-animate-img-input', 'animate_img');
+    setupFrameDz('#wan-animate-vid-dz', '#wan-animate-vid-input', 'animate_vid');
+    $('#btn-clear-animate-img')?.addEventListener('click', () => { state.wan.animateImage = null; renderWanAnimateSlots(); });
+    $('#btn-clear-animate-vid')?.addEventListener('click', () => { state.wan.animateVideo = null; renderWanAnimateSlots(); });
+    $('#btn-animate-pick-asset')?.addEventListener('click', openAnimateAssetPickerModal);
+
     // Qwen-Edit 3 reference image dropzones + asset picker + quick presets
     for (let i = 0; i < 3; i++) {
       const idx = i + 1;
@@ -3267,9 +3459,9 @@
             state.wan.mountedLoras.push({ name: bfs.name, strength: 1.0, target: 'both' });
             renderWanLoraStack();
           }
-          showToast(`已切换 20 步高保真并自动挂载锁脸 LoRA：${bfs.name}`, 'success', 'BFS 锁脸预设已就绪');
+          showToast(`已自动挂载锁脸 LoRA（${bfs.name}）并保持 4 步极速；如需极限细节可手动关 4 步跑 20 步`, 'success', 'BFS 锁脸预设已就绪', 5000);
         } else {
-          showToast('已填充 BFS 锁脸提示词并切换 20 步；未检测到 bfs_head_v4 LoRA，请确认后端已预置或手动挂载', 'warning', 'BFS 预设已应用');
+          showToast('已填充 BFS 锁脸提示词（保持 4 步加速）；未检测到 bfs_head_v4 LoRA，请确认后端已预置或手动挂载', 'warning', 'BFS 预设已应用');
         }
       } else {
         showToast(`已填充「${preset.label}」提示词预设`, 'info');
@@ -3279,7 +3471,7 @@
     // Lightning toggle syncs default steps & cfg
     $('#wan-opt-lightning')?.addEventListener('change', (e) => {
       const fast = e.target.checked;
-      $('#wan-steps').value = fast ? '4' : '20';
+      $('#wan-steps').value = fast ? (state.wan.mode === 'animate' ? '6' : '4') : '20';
       $('#wan-cfg').value = fast ? '1.0' : '3.5';
       updateWanAdvBadge();
     });
@@ -3371,7 +3563,7 @@
         return;
       }
       const prompt = ($('#wan-prompt')?.value || '').trim();
-      if (!prompt) {
+      if (!prompt && state.wan.mode !== 'animate') {
         showToast('请先输入画面或动作提示词', 'warning', '缺少提示词');
         return;
       }
@@ -3411,6 +3603,32 @@
             end_image: state.wan.endFrame?.filename || null,
             length: parseInt($('#wan-length')?.value, 10) || 81,
             fps: 16,
+          };
+        } else if (state.wan.mode === 'animate') {
+          const refImg = state.wan.animateImage?.filename;
+          const drvVid = state.wan.animateVideo?.filename;
+          if (!refImg || !drvVid) {
+            showToast('请先上传人物参考图与舞蹈参考视频', 'warning', '缺少参考素材');
+            return;
+          }
+          endpoint = '/api/wan/generate/animate';
+          payload = {
+            reference_image: refImg,
+            driving_video: drvVid,
+            prompt: common.prompt,
+            negative_prompt: common.negative_prompt,
+            width: common.width,
+            height: common.height,
+            length: parseInt($('#wan-length')?.value, 10) || 77,
+            fps: 16,
+            use_lightning: common.use_lightning,
+            use_relight: false,
+            keep_audio: !!$('#wan-opt-keep-audio')?.checked,
+            steps: common.steps,
+            cfg: common.cfg,
+            shift: common.shift,
+            seed: common.seed,
+            loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
           };
         } else if (state.wan.mode === 'edit') {
           const img1 = state.wan.editImages[0]?.filename;
@@ -3581,7 +3799,7 @@
     const params = new URLSearchParams(window.location.search);
     const initTab = params.get('tab');
     const initWanMode = params.get('mode');
-    if (initWanMode && ['i2v', 't2i', 'edit'].includes(initWanMode)) {
+    if (initWanMode && ['i2v', 't2i', 'edit', 'animate'].includes(initWanMode)) {
       setWanMode(initWanMode);
     }
     if (initTab && ['workspace', 'create', 'assets'].includes(initTab)) {

@@ -427,7 +427,8 @@
       <div class="segmented" id="wan-mode-tabs" role="tablist">
         <button type="button" class="seg-btn active" data-wan-mode="i2v">🎬 Wan 2.2 视频 <span class="pack-dot hidden" id="wan-dot-i2v" title="底模未预载，点击生成将自动补拉"></span></button>
         <button type="button" class="seg-btn" data-wan-mode="t2i">🖼️ Qwen 文生图 <span class="pack-dot hidden" id="wan-dot-t2i" title="底模未预载，点击生成将自动补拉"></span></button>
-        <button type="button" class="seg-btn" data-wan-mode="edit">🎨 多图换装 / 视图 <span class="pack-dot hidden" id="wan-dot-edit" title="底模未预载，点击生成将自动补拉"></span></button>
+        <button type="button" class="seg-btn" data-wan-mode="edit">🎨 多图换装 <span class="pack-dot hidden" id="wan-dot-edit" title="底模未预载，点击生成将自动补拉"></span></button>
+        <button type="button" class="seg-btn" data-wan-mode="animate">💃 动作迁移 <span class="pack-dot hidden" id="wan-dot-animate" title="底模未预载，点击生成将自动补拉"></span></button>
       </div>
 
       <div class="create-toolbar-right">
@@ -551,6 +552,46 @@
           </div>
         </div>
 
+        <!-- Wan 2.2 Animate (Reference Image + Driving Dance Video) -->
+        <div class="sb-section hidden" id="wan-animate-section">
+          <div class="sb-head">
+            <span class="sb-title">动作迁移素材（人物照 + 舞蹈视频）</span>
+            <button type="button" class="link-btn" id="btn-animate-pick-asset">+ 从资产库导入</button>
+          </div>
+          <div class="frame-pair-grid">
+            <div class="frame-slot">
+              <div class="frame-slot-head">
+                <span class="field-label">人物参考图 <em class="req-star">*</em></span>
+                <button type="button" class="link-btn text-muted hidden" id="btn-clear-animate-img">清除</button>
+              </div>
+              <div class="frame-dropzone" id="wan-animate-img-dz" tabindex="0" role="button" aria-label="上传动作迁移人物参考图">
+                <img id="wan-animate-img-preview" class="frame-preview hidden" alt="人物参考图预览" />
+                <div class="frame-empty" id="wan-animate-img-empty">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  <span>点击或拖入人物照</span>
+                </div>
+                <input type="file" id="wan-animate-img-input" accept="image/*" hidden />
+              </div>
+            </div>
+
+            <div class="frame-slot">
+              <div class="frame-slot-head">
+                <span class="field-label">舞蹈参考视频 <em class="req-star">*</em></span>
+                <button type="button" class="link-btn text-muted hidden" id="btn-clear-animate-vid">清除</button>
+              </div>
+              <div class="frame-dropzone" id="wan-animate-vid-dz" tabindex="0" role="button" aria-label="上传动作迁移舞蹈参考视频">
+                <video id="wan-animate-vid-preview" class="frame-preview hidden" muted playsinline preload="metadata"></video>
+                <div class="frame-empty" id="wan-animate-vid-empty">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                  <span>点击或拖入参考视频</span>
+                </div>
+                <input type="file" id="wan-animate-vid-input" accept="video/mp4,video/quicktime,video/webm,video/*" hidden />
+              </div>
+            </div>
+          </div>
+          <div class="animate-tip">提示：全身舞请配全身人物照，避免半身照导致下肢裁切。</div>
+        </div>
+
         <!-- Prompt Input -->
         <div class="sb-section">
           <div class="field-row">
@@ -596,11 +637,21 @@
           <div class="toggle-list mt-8">
             <label class="toggle-row">
               <div class="toggle-text">
-                <strong>4 步极速加速 (Lightning)</strong>
+                <strong id="wan-lightning-title">4 步极速加速 (Lightning)</strong>
                 <span id="wan-lightning-desc">自动挂载内置加速 LoRA，速度提升 5×</span>
               </div>
               <span class="switch">
                 <input type="checkbox" id="wan-opt-lightning" checked />
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="toggle-row hidden" id="wan-keep-audio-row">
+              <div class="toggle-text">
+                <strong>保留原视频音轨</strong>
+                <span>自动将舞蹈参考视频的原声音乐合并回成品</span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="wan-opt-keep-audio" checked />
                 <span class="slider"></span>
               </span>
             </label>
@@ -858,7 +909,7 @@
       </div>
       <div class="modal-body lora-modal-body">
         <div class="lora-url-row">
-          <input type="url" id="lora-url-input" class="text-input" placeholder="粘贴 Civitai 页面链接（如 civitai.com/models/2371603）或直链 / HF 链接" autocomplete="off" />
+          <input type="url" id="lora-url-input" class="text-input" placeholder="粘贴 civitai.com / civitai.red / huggingface.co 链接或直链" autocomplete="off" />
           <button type="button" class="btn-primary btn-sm" id="btn-lora-inspect">解析链接</button>
         </div>
         <details class="lora-token-acc">

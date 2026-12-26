@@ -2467,11 +2467,11 @@ html, body {
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--bg-panel);
-  padding: 14px;
+  padding: 12px 14px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
 }
 
 .wan-offline-banner {
@@ -2524,6 +2524,21 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+#wan-animate-section .frame-dropzone {
+  height: 86px;
+}
+
+.animate-tip {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-sec);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  line-height: 1.35;
 }
 
 .edit-presets-grid {
@@ -2696,8 +2711,13 @@ html, body {
 
 .param-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+}
+
+.param-grid-2 .select-input {
+  width: 100%;
+  min-width: 0;
 }
 
 .param-grid-2.single-col {
