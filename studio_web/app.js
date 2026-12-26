@@ -2519,13 +2519,13 @@
       wantBfsLora: false,
     },
     bfs: {
-      label: 'BFS 锁脸换头',
-      prompt: 'Replace the head and face of the person in image 1 with the exact head, facial features, and hairstyle from image 2, seamless skin tone and neck blending, realistic studio lighting, high fidelity',
+      label: 'BFS 锁脸换五官',
+      prompt: 'face swap face from Image 1 to Image 2. swap only the face, match the skin tone, and keep the exact head size, hairstyle, pose, uniform, and lighting of Image 2 unchanged.',
       preferSlow: false,
       wantBfsLora: true,
     },
   };
-  const BFS_HEAD_LORA = 'bfs_head_v4_qwen_image_edit_2509.safetensors';
+  const BFS_FACE_LORA = 'bfs_face_v1_qwen_image_edit_2509.safetensors';
   const I2V_LENGTH_OPTIONS = [
     { val: '49', label: '49 帧 (~3 秒)' },
     { val: '81', label: '81 帧 (~5 秒)', selected: true },
@@ -3453,15 +3453,15 @@
         updateWanAdvBadge();
       }
       if (preset.wantBfsLora) {
-        const bfs = (state.wan.loras || []).find((l) => l.name === BFS_HEAD_LORA || l.name.toLowerCase().includes('bfs_head'));
+        const bfs = (state.wan.loras || []).find((l) => l.name === BFS_FACE_LORA || l.name.toLowerCase().includes('bfs_face'));
         if (bfs) {
           if (!state.wan.mountedLoras.some((m) => m.name === bfs.name)) {
             state.wan.mountedLoras.push({ name: bfs.name, strength: 1.0, target: 'both' });
             renderWanLoraStack();
           }
-          showToast(`已自动挂载锁脸 LoRA（${bfs.name}）并保持 4 步极速；如需极限细节可手动关 4 步跑 20 步`, 'success', 'BFS 锁脸预设已就绪', 5000);
+          showToast(`已挂载纯换五官 LoRA（${bfs.name}）并保持 4 步加速；请按顺序放图：图 1 = 人脸参考图，图 2 = 身体目标图`, 'success', 'BFS 锁脸换五官已就绪', 5500);
         } else {
-          showToast('已填充 BFS 锁脸提示词（保持 4 步加速）；未检测到 bfs_head_v4 LoRA，请确认后端已预置或手动挂载', 'warning', 'BFS 预设已应用');
+          showToast('已填充 BFS 换五官提示词（图 1 = 人脸参考图，图 2 = 身体目标图）；未检测到 bfs_face_v1 LoRA，请确认已预置或手动挂载', 'warning', 'BFS 预设已应用', 5500);
         }
       } else {
         showToast(`已填充「${preset.label}」提示词预设`, 'info');
