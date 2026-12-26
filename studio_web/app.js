@@ -50,13 +50,15 @@
     prevQueueActiveCount: null,
     notifyEnabled: false,
 
-    // AI Creation (Wan 2.2 + Qwen-Image) state
+    // AI Creation (Wan 2.2 + Qwen-Image + Qwen-Edit) state
     wan: {
       online: false,
       health: null,
-      mode: 'i2v', // 'i2v' | 't2i'
+      mode: 'i2v', // 'i2v' | 't2i' | 'edit'
       startFrame: null, // { filename, url }
       endFrame: null,   // { filename, url }
+      editImages: [null, null, null], // [{ filename, url } | null, ...]
+      editPreset: null,
       loras: [],        // all installed loras from /api/wan/loras
       mountedLoras: [], // [{ name, strength, target, pair_name }]
       activeJobId: null,
@@ -95,6 +97,7 @@
     if (kind === 'wan_i2v') return 'Wan 视频';
     if (kind === 'wan_flf2v') return 'Wan 首尾帧';
     if (kind === 'qwen_t2i') return 'Qwen 生图';
+    if (kind === 'qwen_edit') return 'Qwen 编辑';
     if (kind === 'lora_download') return 'LoRA 下载';
     return '文件';
   }
@@ -2480,7 +2483,7 @@
     bindWanEvents();
   }
 
-  // ── AI Creation (Wan 2.2 + Qwen-Image) Controller ───────────────────────
+  // ── AI Creation (Wan 2.2 + Qwen-Image + Qwen-Edit) Controller ───────────
   const WAN_I2V_PRESETS = [
     { val: '480x832', label: '480×832 (竖屏 9:16 极速)' },
     { val: '832x480', label: '832×480 (横屏 16:9 极速)' },
@@ -2493,6 +2496,33 @@
     { val: '1216x832', label: '1216×832 (横图 3:2)' },
     { val: '768x1344', label: '768×1344 (竖屏 9:16)' },
   ];
+  const QWEN_EDIT_PRESETS = [
+    { val: '896x1152', label: '896×1152 (人像竖图 3:4 推荐)' },
+    { val: '1024x1024', label: '1024×1024 (正方 1:1)' },
+    { val: '1152x896', label: '1152×896 (横图 4:3)' },
+    { val: '832x1216', label: '832×1216 (人像 2:3)' },
+  ];
+  const EDIT_QUICK_PRESETS = {
+    turnaround: {
+      label: '制服背/侧视图',
+      prompt: 'Generate a clean full-body back and side turnaround view of the character in image 1, preserving the exact same uniform, outfit details, hairstyle, body proportions, and neutral studio lighting, photorealistic, sharp focus',
+      preferSlow: false,
+      wantBfsLora: false,
+    },
+    outfit: {
+      label: '人物换装融合',
+      prompt: 'Dress the character from image 1 in the exact outfit, fabric texture, and accessories shown in image 2, keeping the character face, hairstyle, pose, and natural lighting consistent, photorealistic',
+      preferSlow: false,
+      wantBfsLora: false,
+    },
+    bfs: {
+      label: 'BFS 锁脸换头',
+      prompt: 'Replace the head and face of the person in image 1 with the exact head, facial features, and hairstyle from image 2, seamless skin tone and neck blending, realistic studio lighting, high fidelity',
+      preferSlow: true,
+      wantBfsLora: true,
+    },
+  };
+  const BFS_HEAD_LORA = 'bfs_head_v4_qwen_image_edit_2509.safetensors';
 
   function updateWanAdvBadge() {
     const steps = $('#wan-steps')?.value || '4';
@@ -2502,27 +2532,70 @@
   }
 
   function setWanMode(mode) {
-    state.wan.mode = mode === 't2i' ? 't2i' : 'i2v';
+    state.wan.mode = ['i2v', 't2i', 'edit'].includes(mode) ? mode : 'i2v';
     $$('#wan-mode-tabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wanMode === state.wan.mode));
     const isI2V = state.wan.mode === 'i2v';
+    const isT2I = state.wan.mode === 't2i';
+    const isEdit = state.wan.mode === 'edit';
+
     $('#wan-frames-section')?.classList.toggle('hidden', !isI2V);
+    $('#wan-edit-section')?.classList.toggle('hidden', !isEdit);
     $('#wan-length-row')?.classList.toggle('hidden', !isI2V);
-    $('#wan-batch-row')?.classList.toggle('hidden', isI2V);
+    $('#wan-batch-row')?.classList.toggle('hidden', !isT2I);
+    $('#wan-res-preset')?.closest('.param-grid-2')?.classList.toggle('single-col', isEdit);
 
     const resSel = $('#wan-res-preset');
     if (resSel) {
-      const presets = isI2V ? WAN_I2V_PRESETS : QWEN_T2I_PRESETS;
+      const presets = isI2V ? WAN_I2V_PRESETS : (isEdit ? QWEN_EDIT_PRESETS : QWEN_T2I_PRESETS);
       resSel.innerHTML = presets.map((p) => `<option value="${p.val}">${p.label}</option>`).join('');
     }
     const genLbl = $('#btn-wan-generate-label');
     if (genLbl) {
-      genLbl.textContent = isI2V ? '✨ 开始生成视频 (Wan 2.2)' : '✨ 开始文生图 (Qwen-Image)';
+      genLbl.textContent = isI2V
+        ? '✨ 开始生成视频 (Wan 2.2)'
+        : (isEdit ? '🎨 开始多图换装 / 视图 (Qwen-Edit)' : '✨ 开始文生图 (Qwen-Image)');
+    }
+    const lightDesc = $('#wan-lightning-desc');
+    if (lightDesc) {
+      lightDesc.textContent = isEdit
+        ? '开：4 步极速 (~11s) · 关：20 步高保真'
+        : '自动挂载内置加速 LoRA，速度提升 5×';
     }
     const hint = $('#lora-modal-target-hint');
     if (hint) {
-      hint.textContent = isI2V ? '当前目标引擎：Wan 2.2 I2V-A14B' : '当前目标引擎：Qwen-Image T2I';
+      hint.textContent = isI2V
+        ? '当前目标引擎：Wan 2.2 I2V-A14B'
+        : (isEdit ? '当前目标引擎：Qwen-Image-Edit-2509' : '当前目标引擎：Qwen-Image T2I');
+    }
+    const shiftEl = $('#wan-shift');
+    if (shiftEl) {
+      shiftEl.value = isI2V ? '5.0' : '3.0';
     }
     renderWanLoraStack();
+  }
+
+  function renderWanEditSlots() {
+    for (let i = 0; i < 3; i++) {
+      const idx = i + 1;
+      const item = state.wan.editImages[i];
+      const dz = $(`#wan-edit-dz-${idx}`);
+      const img = $(`#wan-edit-img-${idx}`);
+      const empty = $(`#wan-edit-empty-${idx}`);
+      const clr = $(`#btn-clear-edit-${idx}`);
+      if (!dz) continue;
+      if (item && item.url) {
+        dz.classList.add('has-image');
+        img.src = item.url;
+        img.classList.remove('hidden');
+        empty.classList.add('hidden');
+        clr?.classList.remove('hidden');
+      } else {
+        dz.classList.remove('has-image');
+        img.classList.add('hidden');
+        empty.classList.remove('hidden');
+        clr?.classList.add('hidden');
+      }
+    }
   }
 
   function renderWanFrames() {
@@ -2681,13 +2754,114 @@
         filename: data.filename || data.name || file.name,
         url: data.url,
       };
-      if (slot === 'start') state.wan.startFrame = frameObj;
-      else state.wan.endFrame = frameObj;
-      renderWanFrames();
-      showToast(`已载入${slot === 'start' ? '首帧' : '尾帧'}：${file.name}`, 'success');
+      if (slot === 'start') {
+        state.wan.startFrame = frameObj;
+        renderWanFrames();
+        showToast(`已载入首帧：${file.name}`, 'success');
+      } else if (slot === 'end') {
+        state.wan.endFrame = frameObj;
+        renderWanFrames();
+        showToast(`已载入尾帧：${file.name}`, 'success');
+      } else if (typeof slot === 'number' && slot >= 0 && slot < 3) {
+        state.wan.editImages[slot] = frameObj;
+        renderWanEditSlots();
+        showToast(`已载入参考图 ${slot + 1}：${file.name}`, 'success');
+      }
     } catch (err) {
-      showToast(err.message, 'error', '参考帧上传失败');
+      showToast(err.message, 'error', '参考图上传失败');
     }
+  }
+
+  async function openEditAssetPickerModal() {
+    let pickCat = 'heads';
+    let targetSlot = state.wan.editImages.findIndex((x) => !x);
+    if (targetSlot < 0) targetSlot = 0;
+
+    openModal({
+      title: '从资产库导入编辑参考图',
+      bodyHtml: `
+        <div class="edit-picker-bar">
+          <div class="segmented" id="edit-picker-cats">
+            <button type="button" class="seg-btn active" data-pcat="heads">AI 人物库</button>
+            <button type="button" class="seg-btn" data-pcat="inputs">上传素材</button>
+            <button type="button" class="seg-btn" data-pcat="outputs">生成产物</button>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;">
+            <span>导入到</span>
+            <select id="edit-picker-slot" class="select-input select-sm" style="width:84px;">
+              <option value="0" ${targetSlot === 0 ? 'selected' : ''}>图 1</option>
+              <option value="1" ${targetSlot === 1 ? 'selected' : ''}>图 2</option>
+              <option value="2" ${targetSlot === 2 ? 'selected' : ''}>图 3</option>
+            </select>
+          </label>
+        </div>
+        <div class="edit-picker-grid" id="edit-picker-grid">
+          <div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">正在加载资产图片...</div>
+        </div>
+      `,
+      confirmText: '关闭',
+      onConfirm: () => true,
+    });
+
+    const loadPickerCat = async (cat) => {
+      pickCat = cat;
+      $$('#edit-picker-cats .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.pcat === cat));
+      const grid = $('#edit-picker-grid');
+      if (!grid) return;
+      grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">加载中...</div>';
+      try {
+        const res = await apiJson(`/api/assets?category=${encodeURIComponent(cat)}&folder=all`);
+        const imgs = (res.items || []).filter((it) => it.kind === 'image');
+        if (!imgs.length) {
+          grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">该分类下暂无图片资产</div>';
+          return;
+        }
+        grid.innerHTML = imgs.slice(0, 48).map((it) => `
+          <button type="button" class="edit-picker-card" data-pick-rel="${escHtml(it.rel_path)}" data-pick-name="${escHtml(it.name)}" data-pick-url="${escHtml(it.url)}">
+            <img src="${escHtml(it.thumb_url || it.url)}" alt="${escHtml(it.name)}" loading="lazy" />
+            <span title="${escHtml(it.name)}">${escHtml(it.name)}</span>
+          </button>
+        `).join('');
+      } catch (err) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--rose);">${escHtml(err.message)}</div>`;
+      }
+    };
+
+    $('#edit-picker-cats')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pcat]');
+      if (btn) loadPickerCat(btn.dataset.pcat);
+    });
+
+    $('#edit-picker-grid')?.addEventListener('click', async (e) => {
+      const card = e.target.closest('[data-pick-rel]');
+      if (!card) return;
+      const slotIdx = parseInt($('#edit-picker-slot')?.value || '0', 10) || 0;
+      const rel = card.dataset.pickRel;
+      const name = card.dataset.pickName;
+      const fallbackUrl = card.dataset.pickUrl;
+      try {
+        if (state.wan.online) {
+          const res = await apiJson('/api/wan-bridge/push', {
+            method: 'POST',
+            body: JSON.stringify({ category: pickCat, rel_path: rel }),
+          });
+          state.wan.editImages[slotIdx] = {
+            filename: res.filename || res.name || name,
+            url: res.url || fallbackUrl,
+          };
+        } else {
+          showToast('Wan 后端当前离线，仅做本地预览占位', 'warning', '引擎离线');
+          state.wan.editImages[slotIdx] = { filename: name, url: fallbackUrl };
+        }
+        renderWanEditSlots();
+        closeModal();
+        showToast(`已将「${name}」导入为编辑参考图 ${slotIdx + 1}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error', '导入参考图失败');
+      }
+    });
+
+    loadPickerCat(pickCat);
   }
 
   function renderWanStage() {
@@ -3008,6 +3182,51 @@
     $('#btn-clear-start-frame')?.addEventListener('click', () => { state.wan.startFrame = null; renderWanFrames(); });
     $('#btn-clear-end-frame')?.addEventListener('click', () => { state.wan.endFrame = null; renderWanFrames(); });
 
+    // Qwen-Edit 3 reference image dropzones + asset picker + quick presets
+    for (let i = 0; i < 3; i++) {
+      const idx = i + 1;
+      setupFrameDz(`#wan-edit-dz-${idx}`, `#wan-edit-input-${idx}`, i);
+      $(`#btn-clear-edit-${idx}`)?.addEventListener('click', () => {
+        state.wan.editImages[i] = null;
+        renderWanEditSlots();
+      });
+    }
+    $('#btn-edit-pick-asset')?.addEventListener('click', openEditAssetPickerModal);
+
+    $('#wan-edit-presets')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-edit-preset]');
+      if (!btn) return;
+      const key = btn.dataset.editPreset;
+      const preset = EDIT_QUICK_PRESETS[key];
+      if (!preset) return;
+      state.wan.editPreset = key;
+      $$('#wan-edit-presets .preset-chip').forEach((b) => b.classList.toggle('active', b.dataset.editPreset === key));
+      const pEl = $('#wan-prompt');
+      if (pEl) pEl.value = preset.prompt;
+
+      if (preset.preferSlow) {
+        const chk = $('#wan-opt-lightning');
+        if (chk) chk.checked = false;
+        $('#wan-steps').value = '20';
+        $('#wan-cfg').value = '3.5';
+        updateWanAdvBadge();
+      }
+      if (preset.wantBfsLora) {
+        const bfs = (state.wan.loras || []).find((l) => l.name === BFS_HEAD_LORA || l.name.toLowerCase().includes('bfs_head'));
+        if (bfs) {
+          if (!state.wan.mountedLoras.some((m) => m.name === bfs.name)) {
+            state.wan.mountedLoras.push({ name: bfs.name, strength: 1.0, target: 'both' });
+            renderWanLoraStack();
+          }
+          showToast(`已切换 20 步高保真并自动挂载锁脸 LoRA：${bfs.name}`, 'success', 'BFS 锁脸预设已就绪');
+        } else {
+          showToast('已填充 BFS 锁脸提示词并切换 20 步；未检测到 bfs_head_v4 LoRA，请确认后端已预置或手动挂载', 'warning', 'BFS 预设已应用');
+        }
+      } else {
+        showToast(`已填充「${preset.label}」提示词预设`, 'info');
+      }
+    });
+
     // Lightning toggle syncs default steps & cfg
     $('#wan-opt-lightning')?.addEventListener('change', (e) => {
       const fast = e.target.checked;
@@ -3107,6 +3326,30 @@
               end_image: state.wan.endFrame?.filename || null,
               length: parseInt($('#wan-length')?.value, 10) || 81,
               fps: 16,
+            }),
+          });
+        } else if (state.wan.mode === 'edit') {
+          const img1 = state.wan.editImages[0]?.filename;
+          if (!img1) {
+            showToast('请先上传或导入至少 1 张主参考图（图 1）', 'warning', '缺少主参考图');
+            return;
+          }
+          res = await apiJson('/api/wan/generate/edit', {
+            method: 'POST',
+            body: JSON.stringify({
+              image1: img1,
+              image2: state.wan.editImages[1]?.filename || null,
+              image3: state.wan.editImages[2]?.filename || null,
+              prompt: common.prompt,
+              negative_prompt: common.negative_prompt,
+              width: common.width,
+              height: common.height,
+              use_lightning: common.use_lightning,
+              steps: common.steps,
+              cfg: common.cfg,
+              shift: common.shift,
+              seed: common.seed,
+              loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
             }),
           });
         } else {
@@ -3240,7 +3483,12 @@
   async function init() {
     bindEvents();
     updateAdvSummary();
-    const initTab = new URLSearchParams(window.location.search).get('tab');
+    const params = new URLSearchParams(window.location.search);
+    const initTab = params.get('tab');
+    const initWanMode = params.get('mode');
+    if (initWanMode && ['i2v', 't2i', 'edit'].includes(initWanMode)) {
+      setWanMode(initWanMode);
+    }
     if (initTab && ['workspace', 'create', 'assets'].includes(initTab)) {
       switchTab(initTab);
     }

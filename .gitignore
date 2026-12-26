@@ -2,3 +2,9 @@
 models
 temp
 __pycache__
+heads/
+inputs/
+outputs/
+roop_assets.db
+roop_assets.db-wal
+roop_assets.db-shm

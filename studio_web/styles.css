@@ -2502,6 +2502,118 @@ html, body {
   margin-top: 6px;
 }
 
+.edit-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.edit-dropzone {
+  height: 86px;
+}
+
+.edit-dropzone .frame-empty {
+  font-size: 10.5px;
+  gap: 3px;
+  padding: 4px;
+}
+
+.edit-presets-wrap {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.edit-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.preset-chip {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-sec);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.preset-chip:hover {
+  border-color: var(--indigo);
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.preset-chip.active {
+  border-color: var(--indigo);
+  background: var(--indigo);
+  color: #ffffff;
+}
+
+/* Asset Picker Modal Grid for Qwen-Edit */
+.edit-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.edit-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.edit-picker-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  transition: border-color 0.14s, transform 0.12s;
+}
+
+.edit-picker-card:hover {
+  border-color: var(--indigo);
+  transform: translateY(-1px);
+}
+
+.edit-picker-card img {
+  width: 100%;
+  height: 76px;
+  object-fit: cover;
+  display: block;
+  background: #0f172a;
+}
+
+.edit-picker-card span {
+  display: block;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .frame-slot {
   display: flex;
   flex-direction: column;
@@ -2586,6 +2698,10 @@ html, body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.param-grid-2.single-col {
+  grid-template-columns: 1fr;
 }
 
 .lora-picker-row {
