@@ -1638,7 +1638,23 @@ class StudioContext:
         with self._q_lock:
             before = len(self._jobs)
             self._jobs = [j for j in self._jobs if j["status"] in ("running", "pending")]
-            return before - len(self._jobs)
+            cleared = before - len(self._jobs)
+
+        if self.wan_url:
+            try:
+                req = urllib.request.Request(
+                    f"{self.wan_url}/api/wan/jobs/clear-finished",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+                if isinstance(data.get("cleared"), (int, float)):
+                    cleared += int(data["cleared"])
+            except Exception:
+                pass
+        return cleared
 
     def pack_completed_zip(self) -> Dict:
         now = time.time()
