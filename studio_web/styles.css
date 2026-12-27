@@ -2566,20 +2566,66 @@ html, body {
 }
 
 .edit-dropzone {
-  height: 72px;
+  height: 60px;
 }
 
 .edit-dropzone .frame-empty {
   font-size: 10.5px;
-  gap: 3px;
+  gap: 2px;
   padding: 4px;
 }
 
 .edit-presets-wrap {
-  margin-top: 9px;
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
+  gap: 4px;
+}
+
+.edit-toggle-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.toggle-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.toggle-chip:hover {
+  border-color: var(--indigo-border);
+  background: #ffffff;
+}
+
+.switch.switch-xs {
+  width: 28px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.switch.switch-xs .slider::before {
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+}
+
+.switch.switch-xs input:checked + .slider::before {
+  transform: translateX(12px);
 }
 
 .engine-segmented {

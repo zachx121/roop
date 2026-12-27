@@ -2603,7 +2603,7 @@
     $('#wan-batch-row')?.classList.toggle('hidden', !isT2I);
     $('#wan-lightning-row')?.classList.remove('hidden');
     $('#wan-charswap-lora-row')?.classList.toggle('hidden', !isCharSwap);
-    $('#wan-preserve-makeup-row')?.classList.toggle('hidden', !isEdit);
+    $('#wan-edit-toggles-pair')?.classList.toggle('hidden', !isEdit);
     $('#wan-keep-audio-row')?.classList.toggle('hidden', !isAnimate);
     $('#wan-res-preset')?.closest('.param-grid-2')?.classList.toggle('single-col', isEdit);
     syncMakeupPromptAccVisibility();
@@ -3578,9 +3578,13 @@
       const pEl = $('#wan-prompt');
       if (pEl) pEl.value = preset.prompt;
 
+      const faceLockChk = $('#wan-opt-auto-face-lock');
+      if (faceLockChk) {
+        faceLockChk.checked = (key === 'outfit');
+      }
       const makeupChk = $('#wan-opt-preserve-makeup');
       if (makeupChk) {
-        makeupChk.checked = (key === 'bfs_face');
+        makeupChk.checked = (key === 'bfs_face' || key === 'outfit');
         syncMakeupPromptAccVisibility();
       }
 
@@ -3826,6 +3830,7 @@
             showToast('请先上传或导入至少 1 张主参考图（图 1）', 'warning', '缺少主参考图');
             return;
           }
+          const autoFaceLock = !!$('#wan-opt-auto-face-lock')?.checked;
           const preserveMakeup = !!$('#wan-opt-preserve-makeup')?.checked;
           const isHeadSwap = state.wan.editPreset === 'bfs_head'
             || state.wan.mountedLoras.some((m) => m.name.toLowerCase().includes('bfs_head'));
@@ -3839,6 +3844,7 @@
             width: common.width,
             height: common.height,
             use_lightning: common.use_lightning,
+            auto_face_lock: autoFaceLock,
             preserve_makeup: preserveMakeup,
             makeup_ref_slot: isHeadSwap ? 2 : 1,
             makeup_prompt: preserveMakeup ? ($('#wan-makeup-prompt')?.value || '').trim() : '',
@@ -4001,6 +4007,10 @@
     }
     if (initWanMode && ['i2v', 't2i', 'edit', 'animate'].includes(initWanMode)) {
       setWanMode(initWanMode);
+    }
+    const initPreset = params.get('preset');
+    if (initPreset && initWanMode === 'edit') {
+      document.querySelector(`#wan-edit-presets [data-edit-preset="${initPreset}"]`)?.click();
     }
     if (initTab && ['workspace', 'create', 'assets'].includes(initTab)) {
       switchTab(initTab);

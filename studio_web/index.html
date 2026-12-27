@@ -710,16 +710,22 @@
                 <span class="slider"></span>
               </span>
             </label>
-            <label class="toggle-row hidden" id="wan-preserve-makeup-row" title="追加一轮 4 步原生妆容迁移，保留原发型与头身比，解决仅换五官妆容变淡">
-              <div class="toggle-text">
-                <strong>✨ 开启妆容复刻</strong>
-                <span>锁原发型+浓妆（眼妆/美瞳/泪痣/唇妆）</span>
-              </div>
-              <span class="switch">
-                <input type="checkbox" id="wan-opt-preserve-makeup" />
-                <span class="slider"></span>
-              </span>
-            </label>
+            <div class="edit-toggle-pair hidden" id="wan-edit-toggles-pair">
+              <label class="toggle-chip" id="wan-auto-face-lock-row" title="同图内自动串联 Pass 1.5 BFS Face V1 锁脸（复刻图1五官，不换发型不改比例）">
+                <span>🔒 自动锁脸 (BFS)</span>
+                <span class="switch switch-xs">
+                  <input type="checkbox" id="wan-opt-auto-face-lock" />
+                  <span class="slider"></span>
+                </span>
+              </label>
+              <label class="toggle-chip" id="wan-preserve-makeup-row" title="追加一轮 4 步原生妆容迁移，保留原发型与头身比，解决仅换五官妆容变淡">
+                <span>✨ 妆容复刻</span>
+                <span class="switch switch-xs">
+                  <input type="checkbox" id="wan-opt-preserve-makeup" />
+                  <span class="slider"></span>
+                </span>
+              </label>
+            </div>
             <details class="sb-accordion prompt-acc hidden" id="wan-makeup-prompt-acc">
               <summary class="sb-acc-summary">
                 <span class="prompt-acc-left">
