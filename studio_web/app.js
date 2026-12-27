@@ -44,8 +44,11 @@
       collapsedHeads: new Set(),
     },
 
-    // Drag reorder state
+    // Drag reorder & job detail portal state
     draggedJobId: null,
+    pinnedDetailJobId: null,
+    hoveredDetailJobId: null,
+    detailHideTimer: null,
     uploading: false,
     prevQueueActiveCount: null,
     notifyEnabled: false,
@@ -348,6 +351,10 @@
     $('#popover-telemetry').setAttribute('aria-hidden', String(!isTel));
     $('#pill-telemetry').classList.toggle('open', isTel);
     $('#pill-telemetry').setAttribute('aria-expanded', String(isTel));
+
+    if (!isQueue) {
+      hideJobDetailCard(true);
+    }
   }
 
   // ── Navigation Tabs ─────────────────────────────────────────────────────
@@ -716,7 +723,133 @@
       .join('');
   }
 
-  // ── Render: Queue Pill & Floating Popover ───────────────────────────────
+  // ── Render: Queue Pill, Floating Popover & Job Detail Card Portal ───────
+  const Q_INFO_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r="0.9" fill="currentColor" stroke="none"/></svg>';
+
+  function shortJobId(id) {
+    const s = String(id || '');
+    if (!s || s.startsWith('#') || s.length <= 10) return s;
+    return s.slice(0, 8);
+  }
+
+  function buildQueueMetaPrefix(j) {
+    const kLbl = kindLabel(j.kind);
+    const hLbl = String(j.head_label || '').trim();
+    if (!hLbl || hLbl.toLowerCase() === kLbl.toLowerCase()) {
+      return `<span>${escHtml(kLbl)}</span>`;
+    }
+    return `<span>${escHtml(kLbl)}</span><span>·</span><span>${escHtml(hLbl)}</span>`;
+  }
+
+  function renderJobInfoBtn(j) {
+    const isActive = state.pinnedDetailJobId === j.id || state.hoveredDetailJobId === j.id;
+    return `<button type="button" class="q-info-btn ${isActive ? 'active' : ''}" data-q-info="${escHtml(j.id)}" aria-label="查看任务详情" aria-expanded="${isActive ? 'true' : 'false'}">${Q_INFO_SVG}</button>`;
+  }
+
+  function renderJobDetailHtml(j) {
+    const d = (j.detail && typeof j.detail === 'object') ? j.detail : null;
+    const summary = (d && d.summary) || j.summary || `${j.engine || kindLabel(j.kind)} · ${j.filename}`;
+    const inputs = (d && Array.isArray(d.inputs)) ? d.inputs.filter((x) => x && x.value) : [];
+    const params = (d && d.params) ? String(d.params).trim() : '';
+    const prompt = (d && d.prompt) ? String(d.prompt).trim() : '';
+
+    let bodyHtml = '';
+    if (inputs.length) {
+      bodyHtml += inputs.map((inp) => `
+        <div class="jdc-row">
+          <span class="jdc-label">${escHtml(inp.label || '输入')}</span>
+          <span class="jdc-val">${escHtml(inp.value)}</span>
+        </div>
+      `).join('');
+    } else {
+      bodyHtml += `
+        <div class="jdc-row">
+          <span class="jdc-label">引擎</span>
+          <span class="jdc-val">${escHtml(j.engine || kindLabel(j.kind))}</span>
+        </div>
+        <div class="jdc-row">
+          <span class="jdc-label">文件</span>
+          <span class="jdc-val">${escHtml(j.filename)}</span>
+        </div>
+      `;
+    }
+    if (params) {
+      bodyHtml += `<div class="jdc-params">${escHtml(params)}</div>`;
+    }
+    if (prompt) {
+      bodyHtml += `<div class="jdc-prompt" title="${escHtml(prompt)}">${escHtml(prompt)}</div>`;
+    }
+
+    return `
+      <div class="jdc-head">
+        <div class="jdc-summary">${escHtml(summary)}</div>
+        <span class="jdc-id" title="${escHtml(j.id)}">${escHtml(shortJobId(j.id))}</span>
+      </div>
+      <div class="jdc-body">${bodyHtml}</div>
+    `;
+  }
+
+  function positionJobDetailCard(anchorEl) {
+    const card = $('#job-detail-card');
+    if (!card || !anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const cw = card.offsetWidth || 340;
+    const ch = card.offsetHeight || 120;
+    const margin = 12;
+
+    let left = rect.left - cw + rect.width + 18;
+    if (left < margin) left = Math.min(vw - cw - margin, Math.max(margin, rect.left - 24));
+    if (left + cw > vw - margin) left = vw - cw - margin;
+
+    let top = rect.bottom + 8;
+    if (top + ch > vh - margin) {
+      const above = rect.top - ch - 8;
+      top = above >= margin ? above : Math.max(margin, vh - ch - margin);
+    }
+
+    card.style.left = `${Math.round(left)}px`;
+    card.style.top = `${Math.round(top)}px`;
+  }
+
+  function showJobDetailCard(jobId, anchorEl, pin = false) {
+    const card = $('#job-detail-card');
+    const job = (state.queue.jobs || []).find((x) => x.id === jobId);
+    if (!card || !job || !anchorEl) return;
+    clearTimeout(state.detailHideTimer);
+    if (pin) {
+      state.pinnedDetailJobId = jobId;
+    } else {
+      state.hoveredDetailJobId = jobId;
+    }
+    card.innerHTML = renderJobDetailHtml(job);
+    card.dataset.jobId = jobId;
+    card.classList.remove('hidden');
+    positionJobDetailCard(anchorEl);
+    $$('.q-info-btn').forEach((b) => {
+      const on = b.dataset.qInfo === jobId;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-expanded', on ? 'true' : 'false');
+    });
+  }
+
+  function hideJobDetailCard(force = false) {
+    clearTimeout(state.detailHideTimer);
+    if (!force && state.pinnedDetailJobId) return;
+    state.hoveredDetailJobId = null;
+    if (force) state.pinnedDetailJobId = null;
+    const card = $('#job-detail-card');
+    if (card) {
+      card.classList.add('hidden');
+      delete card.dataset.jobId;
+    }
+    $$('.q-info-btn').forEach((b) => {
+      b.classList.remove('active');
+      b.setAttribute('aria-expanded', 'false');
+    });
+  }
+
   function renderQueue() {
     const q = state.queue;
     const active = q.active_count || 0;
@@ -734,6 +867,7 @@
     const list = $('#queue-popover-list');
     if (!q.jobs || !q.jobs.length) {
       list.innerHTML = '<div class="empty-inline">当前没有执行中或 24 小时内完成的任务</div>';
+      hideJobDetailCard(true);
       renderRecentStrip();
       renderStage();
       return;
@@ -743,6 +877,9 @@
 
     list.innerHTML = q.jobs
       .map((j) => {
+        const sid = shortJobId(j.id);
+        const infoBtn = renderJobInfoBtn(j);
+        const metaPrefix = buildQueueMetaPrefix(j);
         if (j.status === 'running') {
           const pct = Math.min(100, Math.max(0, j.pct || 0));
           return `
@@ -750,13 +887,13 @@
               <div class="q-left">
                 <div class="q-info">
                   <div class="q-title-row">
-                    <span class="q-id">${escHtml(j.id)}</span>
+                    <span class="q-id" title="${escHtml(j.id)}">${escHtml(sid)}</span>
                     <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                    ${infoBtn}
                     <span class="badge badge-indigo">处理中</span>
                   </div>
                   <div class="q-meta">
-                    <span>${kindLabel(j.kind)}</span><span>·</span>
-                    <span>${escHtml(j.head_label)}</span><span>·</span>
+                    ${metaPrefix}<span>·</span>
                     <span class="tabular">已耗时 ${escHtml(j.elapsed)}</span>
                   </div>
                   <div class="q-prog-line">${pct.toFixed(0)}% · ${escHtml(j.progress)}</div>
@@ -783,13 +920,13 @@
                 <span class="q-handle" title="按住拖拽调整排队顺序">⋮⋮</span>
                 <div class="q-info">
                   <div class="q-title-row">
-                    <span class="q-id">${escHtml(j.id)}</span>
+                    <span class="q-id" title="${escHtml(j.id)}">${escHtml(sid)}</span>
                     <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                    ${infoBtn}
                     <span class="badge badge-amber">排队中</span>
                   </div>
                   <div class="q-meta">
-                    <span>${kindLabel(j.kind)}</span><span>·</span>
-                    <span>${escHtml(j.head_label)}</span><span>·</span>
+                    ${metaPrefix}<span>·</span>
                     <span>支持拖拽改序</span>
                   </div>
                 </div>
@@ -818,13 +955,13 @@
               <div class="q-left">
                 <div class="q-info">
                   <div class="q-title-row">
-                    <span class="q-id">${escHtml(j.id)}</span>
+                    <span class="q-id" title="${escHtml(j.id)}">${escHtml(sid)}</span>
                     <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                    ${infoBtn}
                     <span class="badge badge-emerald">已完成</span>
                   </div>
                   <div class="q-meta">
-                    <span>${kindLabel(j.kind)}</span><span>·</span>
-                    <span>${escHtml(j.head_label)}</span><span>·</span>
+                    ${metaPrefix}<span>·</span>
                     <span class="tabular">耗时 ${escHtml(j.elapsed)}</span>
                   </div>
                 </div>
@@ -845,8 +982,9 @@
             <div class="q-left">
               <div class="q-info">
                 <div class="q-title-row">
-                  <span class="q-id">${escHtml(j.id)}</span>
+                  <span class="q-id" title="${escHtml(j.id)}">${escHtml(sid)}</span>
                   <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                  ${infoBtn}
                   <span class="badge ${badgeCls}">${badgeTxt}</span>
                 </div>
                 <div class="q-meta">
@@ -1646,19 +1784,64 @@
       }
     });
 
-    // Close popovers on outside click or Escape
+    // Close popovers & pinned job detail card on outside click or Escape
     document.addEventListener('click', (e) => {
+      if (state.pinnedDetailJobId && !e.target.closest('#job-detail-card') && !e.target.closest('.q-info-btn')) {
+        hideJobDetailCard(true);
+      }
       if (!state.openPopover) return;
-      if (e.target.closest('#popover-queue') || e.target.closest('#popover-telemetry')) return;
+      if (e.target.closest('#popover-queue') || e.target.closest('#popover-telemetry') || e.target.closest('#job-detail-card')) return;
       if (e.target.closest('#pill-queue') || e.target.closest('#pill-telemetry')) return;
       setOpenPopover(null);
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (!$('#lora-modal-backdrop')?.classList.contains('hidden')) closeLoraModal();
+        if (state.pinnedDetailJobId) hideJobDetailCard(true);
+        else if (!$('#lora-modal-backdrop')?.classList.contains('hidden')) closeLoraModal();
         else if (!$('#modal-backdrop').classList.contains('hidden')) closeModal();
         else if (state.openPopover) setOpenPopover(null);
       }
+    });
+
+    // Queue job info button: 0ms hover + click-to-pin detail portal
+    const qListEl = $('#queue-popover-list');
+    const detailCardEl = $('#job-detail-card');
+    qListEl?.addEventListener('mouseover', (e) => {
+      const btn = e.target.closest('.q-info-btn');
+      if (!btn || state.pinnedDetailJobId) return;
+      showJobDetailCard(btn.dataset.qInfo, btn, false);
+    });
+    qListEl?.addEventListener('mouseout', (e) => {
+      const btn = e.target.closest('.q-info-btn');
+      if (!btn || state.pinnedDetailJobId) return;
+      const to = e.relatedTarget;
+      if (to && (btn.contains(to) || detailCardEl?.contains(to))) return;
+      clearTimeout(state.detailHideTimer);
+      state.detailHideTimer = setTimeout(() => hideJobDetailCard(false), 120);
+    });
+    qListEl?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.q-info-btn');
+      if (!btn) return;
+      e.stopPropagation();
+      const jid = btn.dataset.qInfo;
+      if (state.pinnedDetailJobId === jid) {
+        hideJobDetailCard(true);
+      } else {
+        showJobDetailCard(jid, btn, true);
+      }
+    });
+    detailCardEl?.addEventListener('mouseenter', () => clearTimeout(state.detailHideTimer));
+    detailCardEl?.addEventListener('mouseleave', () => {
+      if (!state.pinnedDetailJobId) {
+        clearTimeout(state.detailHideTimer);
+        state.detailHideTimer = setTimeout(() => hideJobDetailCard(false), 120);
+      }
+    });
+    qListEl?.addEventListener('scroll', () => {
+      const activeId = state.pinnedDetailJobId || state.hoveredDetailJobId;
+      if (!activeId) return;
+      const btn = qListEl.querySelector(`.q-info-btn[data-q-info="${CSS.escape(activeId)}"]`);
+      if (btn) positionJobDetailCard(btn);
     });
 
     // Modal controls

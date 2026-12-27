@@ -1404,6 +1404,26 @@ class StudioContext:
                         keep_fps=keep_fps,
                     )
 
+                head_names = [os.path.basename(sp) for sp in source_paths]
+                head_disp = head_names[0] if len(head_names) == 1 else f"{head_names[0]} (+{len(head_names) - 1})"
+                job_summary = f"[换脸] {head_disp} -> {mname}"
+                param_parts = [
+                    f"相似度 {face_sim_dist}",
+                    "GFPGAN 增强" if use_enhancer else "标准换脸",
+                    self.video_encoder if kind == "video" else "JPEG",
+                    f"{threads} 线程",
+                ]
+                job_detail = {
+                    "tag": "换脸",
+                    "summary": job_summary,
+                    "inputs": [
+                        {"label": "人物源", "value": ", ".join(head_names)},
+                        {"label": "目标素材", "value": mname},
+                    ],
+                    "params": " · ".join(param_parts),
+                    "prompt": "",
+                }
+
                 self._jobs.append({
                     "id": job_id,
                     "filename": mname,
@@ -1411,6 +1431,8 @@ class StudioContext:
                     "head_base": head_base,
                     "head_count": len(source_paths),
                     "head_label": head_label,
+                    "summary": job_summary,
+                    "detail": job_detail,
                     "status": "pending",
                     "progress": "排队等待中",
                     "pct": 0.0,
@@ -1652,6 +1674,8 @@ class StudioContext:
                     "output_url": j.get("output_url"),
                     "download_url": j.get("download_url") or j.get("output_url"),
                     "outputs": j.get("outputs") or [],
+                    "summary": str(j.get("summary") or ""),
+                    "detail": j.get("detail") if isinstance(j.get("detail"), dict) else None,
                     "log_tail": str(j.get("error") or ""),
                     "created_at": float(j.get("created_at") or time.time()),
                     "finished_at": j.get("finished_at"),
@@ -1762,6 +1786,8 @@ class StudioContext:
                     "output_rel": out_rel,
                     "output_url": out_url,
                     "download_url": dl_url,
+                    "summary": j.get("summary") or "",
+                    "detail": j.get("detail"),
                     "log_tail": j["log_tail"],
                     "created_at": j["created_at"],
                     "finished_at": j["finished_at"],

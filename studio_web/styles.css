@@ -621,6 +621,123 @@ html, body {
   white-space: nowrap;
 }
 
+.q-info-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.12s, background 0.12s;
+}
+
+.q-info-btn:hover,
+.q-info-btn.active {
+  color: var(--indigo);
+  background: var(--indigo-soft);
+}
+
+/* Floating Job Detail Card (Body Portal, z-index above queue popover) */
+.job-detail-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1300;
+  width: min(360px, calc(100vw - 24px));
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 11px;
+  box-shadow: 0 18px 40px -8px rgba(15, 23, 42, 0.28), 0 4px 12px rgba(15, 23, 42, 0.08);
+  padding: 11px 13px;
+  color: var(--text-main);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.jdc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+}
+
+.jdc-summary {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.jdc-id {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  flex-shrink: 0;
+}
+
+.jdc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.jdc-row {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  gap: 6px;
+  align-items: baseline;
+  font-size: 11.5px;
+}
+
+.jdc-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.jdc-val {
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.jdc-params {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-sec);
+  word-break: break-word;
+}
+
+.jdc-prompt {
+  font-size: 11px;
+  color: var(--text-sec);
+  background: #f8fafc;
+  border-left: 2px solid var(--indigo-border);
+  padding: 4px 7px;
+  border-radius: 0 5px 5px 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
 .q-meta {
   margin-top: 2px;
   font-size: 11.5px;
