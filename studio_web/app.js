@@ -896,7 +896,7 @@
                     ${metaPrefix}<span>·</span>
                     <span class="tabular">已耗时 ${escHtml(j.elapsed)}</span>
                   </div>
-                  <div class="q-prog-line">${pct.toFixed(0)}% · ${escHtml(j.progress)}</div>
+                  <div class="q-prog-line" title="${escHtml(j.progress || '')}">${pct.toFixed(0)}%${j.progress ? ` · ${escHtml(j.progress)}` : ''}</div>
                   <div class="progress-track"><div class="progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
                 </div>
               </div>
@@ -2762,6 +2762,167 @@
     const cfg = $('#wan-cfg')?.value || '1.0';
     const el = $('#wan-adv-badge');
     if (el) el.textContent = `${steps} 步 · CFG ${cfg}`;
+    updateWanEtaPreview();
+  }
+
+  function formatEtaDurationZh(sec) {
+    const s = Math.max(1, Math.round(Number(sec) || 1));
+    if (s < 60) return `${s} 秒`;
+    const mins = s / 60;
+    if (mins < 10) {
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return rem < 10 ? `${m} 分钟` : `${m} 分 ${rem} 秒`;
+    }
+    return `${mins.toFixed(1)} 分钟`;
+  }
+
+  function shortGpuTierLabel(tier) {
+    const t = String(tier || '').trim();
+    if (!t || t === '未知 GPU') return '';
+    if (t.startsWith('G4')) return 'G4';
+    return t;
+  }
+
+  function updateWanEtaPreview() {
+    const h3Pill = $('#wan-h3-eta-pill');
+    const submitPill = $('#wan-submit-eta-pill');
+    if (!h3Pill && !submitPill) return;
+
+    const mode = state.wan.mode;
+    const cal = state.wan.health?.eta_calibration || {};
+    const gpuFactor = typeof cal.gpu_factor === 'number' && cal.gpu_factor > 0
+      ? cal.gpu_factor
+      : (typeof state.wan.health?.gpu_factor === 'number' && state.wan.health.gpu_factor > 0 ? state.wan.health.gpu_factor : 1.5);
+    const gpuTier = cal.gpu_tier || state.wan.health?.gpu_tier || '';
+    const shortTier = shortGpuTierLabel(gpuTier);
+    const calKinds = cal.calibrated_kinds || {};
+    const sampleCounts = cal.sample_counts || {};
+
+    const [wStr, hStr] = ($('#wan-res-preset')?.value || '576x1024').split('x');
+    const w = Math.max(64, parseInt(wStr, 10) || 576);
+    const h = Math.max(64, parseInt(hStr, 10) || 1024);
+    const useLightning = !!$('#wan-opt-lightning')?.checked;
+    const stepsInput = parseInt($('#wan-steps')?.value || '0', 10);
+
+    if (mode === 'animate') {
+      submitPill?.classList.add('hidden');
+      if (!h3Pill) return;
+      h3Pill.classList.remove('hidden');
+
+      const rawDurStr = ($('#wan-duration-sec')?.value ?? '').trim();
+      const parsedDur = rawDurStr === '' ? 0 : parseFloat(rawDurStr);
+      const isFullVideo = Number.isNaN(parsedDur) || parsedDur <= 0;
+      const rawLen = isFullVideo ? 124 : Math.max(22, Math.min(362, Math.round(parsedDur * 24)));
+      const snapped = 5 + Math.ceil((rawLen - 5) / 17) * 17;
+
+      let windows = 1;
+      let effW = 1.0;
+      let effSeq = snapped * 2.0;
+      if (snapped > 158) {
+        windows = 1 + Math.ceil((snapped - 124) / 85);
+        effW = Math.max(2.0, (snapped - 39) / 85);
+        effSeq = 124.0 + snapped;
+      }
+
+      const pxRatio = Math.max(0.25, (w * h) / (576 * 1024));
+      const tokRatio = pxRatio * (effSeq / 146);
+      const steps = stepsInput > 0 ? stepsInput : (useLightning ? 8 : 20);
+      const rawSec = 36 * effW * (0.65 * tokRatio + 0.35 * tokRatio * tokRatio) * (steps / 8) * gpuFactor
+        + (10 + 0.14 * snapped * pxRatio) * (0.6 + 0.4 * gpuFactor);
+      const calMult = typeof calKinds.minimax_h3 === 'number' ? calKinds.minimax_h3 : 1.0;
+      const calibrated = (sampleCounts.minimax_h3 || 0) >= 1;
+      const estSec = Math.max(3, rawSec * calMult);
+      const durText = formatEtaDurationZh(estSec);
+
+      let text = '';
+      let cls = 'eta-pill is-info';
+      const suffixTag = calibrated ? '已校准' : shortTier;
+      const suffix = suffixTag ? `（${suffixTag}）` : '';
+
+      if (isFullVideo) {
+        text = `⏱ 预计约 ${durText} · 按原视频时长${suffix}`;
+        cls = pxRatio >= 1.5 ? 'eta-pill is-warn' : 'eta-pill';
+      } else if (snapped > 158) {
+        text = `⏱ 预计约 ${durText} · ${windows} 窗滑窗（>6.5s 非线性增时）`;
+        cls = 'eta-pill is-warn';
+      } else {
+        const winLabel = snapped >= 156 ? '单窗上限' : '单窗';
+        if (pxRatio >= 1.5) {
+          text = `⏱ 预计约 ${durText} · ${winLabel} HD${suffix}`;
+          cls = 'eta-pill is-warn';
+        } else {
+          text = `⏱ 预计约 ${durText} · ${winLabel}${suffix}`;
+          cls = 'eta-pill is-info';
+        }
+      }
+      h3Pill.className = cls;
+      h3Pill.textContent = text;
+      h3Pill.title = `${text} · 对齐 ${snapped} 帧 (${(snapped / 24).toFixed(1)}s)`;
+      return;
+    }
+
+    h3Pill?.classList.add('hidden');
+    if (!submitPill) return;
+    submitPill.classList.remove('hidden');
+
+    let estSec = 10;
+    let extraNote = '';
+    let isWarn = false;
+    let normKind = 'wan_i2v';
+
+    if (mode === 'i2v') {
+      normKind = 'wan_i2v';
+      const length = Math.max(17, parseInt($('#wan-length')?.value || '81', 10) || 81);
+      const steps = stepsInput > 0 ? stepsInput : (useLightning ? 4 : 20);
+      const pxRatio = Math.max(0.25, (w * h) / (832 * 480));
+      const lenRatio = Math.pow(length / 81, 1.35);
+      const cfgMult = useLightning ? 1.0 : 1.85;
+      const rawSec = 22 * (0.6 * pxRatio + 0.4 * pxRatio * pxRatio) * lenRatio * (steps / 4) * cfgMult * gpuFactor
+        + 9 * (0.6 + 0.4 * gpuFactor);
+      const calMult = typeof calKinds.wan_i2v === 'number' ? calKinds.wan_i2v : 1.0;
+      estSec = Math.max(3, rawSec * calMult);
+      if (!useLightning) {
+        extraNote = ' · 无加速耗时约增 8×';
+        isWarn = true;
+      } else {
+        extraNote = ` · ${length} 帧`;
+      }
+    } else if (mode === 'edit') {
+      normKind = 'qwen_edit';
+      const steps = stepsInput > 0 ? stepsInput : (useLightning ? 4 : 20);
+      const pxRatio = Math.max(0.25, (w * h) / (896 * 1152));
+      let passes = 1;
+      if ($('#wan-opt-auto-face-lock')?.checked) passes += 1;
+      if ($('#wan-opt-preserve-makeup')?.checked) passes += 1;
+      const cfgMult = useLightning ? 1.0 : 1.8;
+      const rawSec = 9 * pxRatio * (steps / 4) * cfgMult * passes * gpuFactor
+        + (4 + 1.5 * passes) * (0.6 + 0.4 * gpuFactor);
+      const calMult = typeof calKinds.qwen_edit === 'number' ? calKinds.qwen_edit : 1.0;
+      estSec = Math.max(3, rawSec * calMult);
+      if (passes > 1) extraNote = ` · ${passes} 阶段串联`;
+      if (!useLightning) isWarn = true;
+    } else {
+      normKind = 'qwen_t2i';
+      const steps = stepsInput > 0 ? stepsInput : (useLightning ? 4 : 20);
+      const pxRatio = Math.max(0.25, (w * h) / (896 * 1152));
+      const batch = Math.max(1, parseInt($('#wan-batch-size')?.value || '1', 10) || 1);
+      const cfgMult = useLightning ? 1.0 : 1.8;
+      const rawSec = 8 * pxRatio * (steps / 4) * cfgMult * batch * gpuFactor
+        + 4 * (0.6 + 0.4 * gpuFactor);
+      const calMult = typeof calKinds.qwen_t2i === 'number' ? calKinds.qwen_t2i : 1.0;
+      estSec = Math.max(3, rawSec * calMult);
+      if (batch > 1) extraNote = ` · ${batch} 张`;
+      if (!useLightning) isWarn = true;
+    }
+
+    const calibrated = (sampleCounts[normKind] || 0) >= 1;
+    const suffixTag = calibrated ? '已校准' : shortTier;
+    const suffix = suffixTag ? `（${suffixTag}）` : '';
+    const text = `⏱ 预计约 ${formatEtaDurationZh(estSec)}${extraNote}${suffix}`;
+    submitPill.className = `eta-pill eta-pill-submit${isWarn ? ' is-warn' : ''}`;
+    submitPill.textContent = text;
+    submitPill.title = text;
   }
 
   function setWanMode(mode) {
@@ -3162,10 +3323,12 @@
         await loadWanLoras();
       }
       renderWanPackReadiness();
+      updateWanEtaPreview();
       renderAssetInspector();
     } catch (_) {
       state.wan.online = false;
       renderWanPackReadiness();
+      updateWanEtaPreview();
     }
   }
 
@@ -3809,6 +3972,7 @@
         makeupChk.checked = (key === 'bfs_face' || key === 'outfit');
         syncMakeupPromptAccVisibility();
       }
+      updateWanEtaPreview();
 
       // Update slot labels & hints so Image 1 / Image 2 roles are crystal clear
       if (Array.isArray(preset.slotLabels)) {
@@ -3856,8 +4020,19 @@
       }
     });
 
-    // Preserve makeup toggle shows/hides collapsible makeup micro-prompt
-    $('#wan-opt-preserve-makeup')?.addEventListener('change', syncMakeupPromptAccVisibility);
+    // Preserve makeup & auto-face-lock toggles refresh collapsible micro-prompt + ETA
+    $('#wan-opt-preserve-makeup')?.addEventListener('change', () => {
+      syncMakeupPromptAccVisibility();
+      updateWanEtaPreview();
+    });
+    $('#wan-opt-auto-face-lock')?.addEventListener('change', updateWanEtaPreview);
+
+    // Live 0ms ETA refresh on parameter inputs
+    $('#wan-duration-sec')?.addEventListener('input', updateWanEtaPreview);
+    $('#wan-duration-sec')?.addEventListener('change', updateWanEtaPreview);
+    $('#wan-res-preset')?.addEventListener('change', updateWanEtaPreview);
+    $('#wan-length')?.addEventListener('change', updateWanEtaPreview);
+    $('#wan-batch-size')?.addEventListener('change', updateWanEtaPreview);
 
     // Sync "已填" indicator badges on all collapsible optional prompts
     $('#wan-animate-prompt')?.addEventListener('input', () => updatePromptAccBadge('#wan-animate-prompt', '#wan-animate-prompt-badge', '可选'));
