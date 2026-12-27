@@ -85,17 +85,44 @@ def detect_default_encoder(provider: str) -> str:
     if provider != "cuda":
         return "libx264"
     try:
-        out = subprocess.check_output(
-            ["ffmpeg", "-hide_banner", "-encoders"],
+        # Actually test-encode 1 dummy frame: A100/H100 lack hardware NVENC even when ffmpeg lists it.
+        res = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-f", "lavfi",
+                "-i", "color=black:s=64x64:d=0.04",
+                "-frames:v", "1",
+                "-c:v", "h264_nvenc",
+                "-f", "null",
+                "-",
+            ],
+            stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            text=True,
             timeout=5,
         )
-        if "h264_nvenc" in out:
+        if res.returncode == 0:
             return "h264_nvenc"
     except Exception:
         pass
     return "libx264"
+
+
+def _free_comfyui_vram() -> None:
+    """Best-effort ask local ComfyUI (:8188) to unload models before spawning a CUDA face-swap job."""
+    try:
+        payload = json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8")
+        req = urllib.request.Request(
+            "http://127.0.0.1:8188/free",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2.0):
+            pass
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -370,6 +397,7 @@ def run_roop_subprocess(
     progress_cb=None,
     proc_cb=None,
 ) -> Tuple[int, str]:
+    _free_comfyui_vram()
     print("[STUDIO.RUNNER] executing:", " ".join(cmd), flush=True)
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
