@@ -209,6 +209,61 @@
     }
   }
 
+  const UPLOAD_RING_R = 17;
+  const UPLOAD_RING_C = 2 * Math.PI * UPLOAD_RING_R;
+
+  function formatTransferPair(loaded, total) {
+    if (!total || total <= 0) return '上传中...';
+    if (total < 1024 * 1024) {
+      return `${Math.round(loaded / 1024)} / ${Math.max(1, Math.round(total / 1024))} KB`;
+    }
+    return `${(loaded / (1024 * 1024)).toFixed(1)} / ${(total / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function showSlotUploadProgress(containerEl, pct, subText = '上传中...', isProcessing = false) {
+    if (!containerEl) return;
+    let overlay = containerEl.querySelector(':scope > .slot-upload-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = 'slot-upload-overlay';
+      overlay.innerHTML = `
+        <div class="slot-upload-ring-wrap">
+          <svg class="slot-upload-svg" viewBox="0 0 42 42" aria-hidden="true">
+            <circle class="slot-upload-track" cx="21" cy="21" r="${UPLOAD_RING_R}"></circle>
+            <circle class="slot-upload-arc" cx="21" cy="21" r="${UPLOAD_RING_R}" stroke-dasharray="${UPLOAD_RING_C.toFixed(2)}" stroke-dashoffset="${UPLOAD_RING_C.toFixed(2)}"></circle>
+          </svg>
+          <span class="slot-upload-pct">0%</span>
+        </div>
+        <span class="slot-upload-sub"></span>
+      `;
+      overlay.addEventListener('click', (e) => e.stopPropagation());
+      containerEl.appendChild(overlay);
+    }
+    overlay.classList.remove('is-hiding');
+    overlay.classList.toggle('is-processing', !!isProcessing);
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const arc = overlay.querySelector('.slot-upload-arc');
+    if (arc) {
+      const displayPct = isProcessing ? 76 : clamped;
+      const offset = UPLOAD_RING_C * (1 - displayPct / 100);
+      arc.style.strokeDashoffset = offset.toFixed(2);
+    }
+    const pctEl = overlay.querySelector('.slot-upload-pct');
+    if (pctEl) pctEl.textContent = `${clamped}%`;
+    const subEl = overlay.querySelector('.slot-upload-sub');
+    if (subEl) subEl.textContent = subText;
+  }
+
+  function hideSlotUploadProgress(containerEl) {
+    if (!containerEl) return;
+    const overlay = containerEl.querySelector(':scope > .slot-upload-overlay');
+    if (!overlay) return;
+    overlay.classList.add('is-hiding');
+    setTimeout(() => {
+      if (overlay.classList.contains('is-hiding')) overlay.remove();
+    }, 170);
+  }
+
   function uploadFileWithProgress(file, category, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -222,8 +277,12 @@
 
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable && onProgress) {
-          onProgress(Math.round((evt.loaded / evt.total) * 100), evt.loaded, evt.total);
+          const pct = Math.min(99, Math.round((evt.loaded / evt.total) * 100));
+          onProgress(pct, evt.loaded, evt.total, false);
         }
+      };
+      xhr.upload.onload = () => {
+        if (onProgress) onProgress(99, file.size, file.size, true);
       };
       xhr.onload = () => {
         try {
@@ -315,14 +374,32 @@
       }
 
       uploadCount++;
+      const mainDz = showBanner ? $('#dropzone') : null;
       if (showBanner) {
         setUploadBanner(true, `⬆️ 正在上传 (${uploadCount})：${f.name}`, 0, false);
+        showSlotUploadProgress(mainDz, 0, `上传中 0 / ${formatBytes(f.size)}`, false);
       }
-      const uploaded = await uploadFileWithProgress(f, category, (pct) => {
-        if (showBanner) {
-          setUploadBanner(true, `⬆️ 正在上传：${f.name} (${formatBytes(f.size)})`, pct, false);
-        }
-      });
+      let uploaded;
+      try {
+        uploaded = await uploadFileWithProgress(f, category, (pct, loaded, total, isProcessing) => {
+          if (showBanner) {
+            setUploadBanner(
+              true,
+              isProcessing ? `💾 正在保存：${f.name}` : `⬆️ 正在上传：${f.name} (${formatBytes(f.size)})`,
+              pct,
+              false
+            );
+            showSlotUploadProgress(
+              mainDz,
+              pct,
+              isProcessing ? '保存中...' : `上传中 ${formatTransferPair(loaded, total)}`,
+              isProcessing
+            );
+          }
+        });
+      } finally {
+        if (mainDz) hideSlotUploadProgress(mainDz);
+      }
       if (uploaded.deduplicated) {
         hitCount++;
         savedBytes += f.size;
@@ -3345,25 +3422,70 @@
     }
   }
 
+  function getWanSlotDropzone(slot) {
+    if (slot === 'start') return $('#wan-start-dz');
+    if (slot === 'end') return $('#wan-end-dz');
+    if (slot === 'animate_img') return $('#wan-animate-img-dz');
+    if (slot === 'animate_side') return $('#wan-animate-side-dz');
+    if (slot === 'animate_back') return $('#wan-animate-back-dz');
+    if (slot === 'animate_vid') return $('#wan-animate-vid-dz');
+    if (typeof slot === 'number' && slot >= 0 && slot < 3) return $(`#wan-edit-dz-${slot + 1}`);
+    return null;
+  }
+
+  function uploadWanFileWithProgress(file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/wan/upload');
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+
+      xhr.upload.onprogress = (evt) => {
+        if (!onProgress) return;
+        if (evt.lengthComputable && evt.total > 0) {
+          const pct = Math.min(99, Math.round((evt.loaded / evt.total) * 100));
+          onProgress(pct, evt.loaded, evt.total, false);
+        } else {
+          onProgress(15, evt.loaded || 0, file.size || 0, false);
+        }
+      };
+      xhr.upload.onload = () => {
+        if (onProgress) onProgress(99, file.size, file.size, true);
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+            resolve(data);
+          } else {
+            reject(new Error(data.error || `上传失败 (HTTP ${xhr.status})`));
+          }
+        } catch (err) {
+          reject(new Error(`上传响应解析失败 (HTTP ${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('网络连接中断，素材上传失败'));
+      xhr.onabort = () => reject(new Error('上传已取消'));
+      xhr.send(file);
+    });
+  }
+
   async function uploadWanFrame(file, slot) {
     if (!file) return;
     if (!state.wan.online) {
       showToast('Wan Studio 后端当前离线，请先启动 A100 Wan 后端', 'warning', '引擎离线');
       return;
     }
+    const dz = getWanSlotDropzone(slot);
+    const isCompactSub = dz?.classList.contains('outfit-sub-dz') && !dz.classList.contains('has-image');
+    showSlotUploadProgress(dz, 0, isCompactSub ? '上传中...' : `上传中 ${formatTransferPair(0, file.size)}`, false);
     try {
-      const resp = await fetch('/api/wan/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-Filename': encodeURIComponent(file.name),
-        },
-        body: file,
+      const data = await uploadWanFileWithProgress(file, (pct, loaded, total, isProcessing) => {
+        const sub = isProcessing
+          ? '保存中...'
+          : (isCompactSub ? `${pct}%` : `上传中 ${formatTransferPair(loaded, total)}`);
+        showSlotUploadProgress(dz, pct, sub, isProcessing);
       });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !data.ok) {
-        throw new Error(data.error || `上传失败 (HTTP ${resp.status})`);
-      }
       const frameObj = {
         filename: data.filename || data.name || file.name,
         url: data.url,
@@ -3398,7 +3520,9 @@
         showToast(`已载入参考图 ${slot + 1}：${file.name}`, 'success');
       }
     } catch (err) {
-      showToast(err.message, 'error', '参考图上传失败');
+      showToast(err.message, 'error', '参考素材上传失败');
+    } finally {
+      hideSlotUploadProgress(dz);
     }
   }
 

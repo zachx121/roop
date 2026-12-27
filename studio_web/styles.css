@@ -1250,6 +1250,8 @@ html, body {
 
 /* Unified Dropzone */
 .dropzone {
+  position: relative;
+  overflow: hidden;
   border: 1.5px dashed #a5b4fc;
   border-radius: var(--radius-md);
   background: linear-gradient(135deg, #f8faff 0%, #f8fafc 100%);
@@ -3068,6 +3070,128 @@ html, body {
   border-style: solid;
   border-color: var(--border);
   background: #0f172a;
+}
+
+/* Slot-level Frosted Upload Progress Ring Overlay */
+@keyframes uploadRingSpin {
+  0% { transform: rotate(-90deg); }
+  100% { transform: rotate(270deg); }
+}
+
+.slot-upload-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px;
+  border-radius: inherit;
+  cursor: progress;
+  opacity: 1;
+  transition: opacity 0.16s ease;
+}
+
+.slot-upload-overlay.is-hiding {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.slot-upload-ring-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slot-upload-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.slot-upload-overlay.is-processing .slot-upload-svg {
+  animation: uploadRingSpin 1.15s linear infinite;
+}
+
+.slot-upload-track {
+  fill: none;
+  stroke: #e2e8f0;
+  stroke-width: 2.8;
+}
+
+.slot-upload-arc {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.14s linear;
+}
+
+.slot-upload-pct {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #1e3a8a;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.slot-upload-sub {
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.edit-dropzone .slot-upload-ring-wrap {
+  width: 36px;
+  height: 36px;
+}
+
+.edit-dropzone .slot-upload-pct {
+  font-size: 9.5px;
+}
+
+.edit-dropzone .slot-upload-sub {
+  font-size: 9.5px;
+}
+
+.outfit-sub-dz:not(.has-image) .slot-upload-overlay {
+  flex-direction: row;
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+.outfit-sub-dz:not(.has-image) .slot-upload-ring-wrap {
+  width: 26px;
+  height: 26px;
+}
+
+.outfit-sub-dz:not(.has-image) .slot-upload-pct {
+  font-size: 8.5px;
+}
+
+.outfit-sub-dz:not(.has-image) .slot-upload-sub {
+  font-size: 10px;
 }
 
 .frame-preview {
