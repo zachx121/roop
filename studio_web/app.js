@@ -55,13 +55,15 @@
       online: false,
       health: null,
       mode: 'i2v', // 'i2v' | 't2i' | 'edit' | 'animate'
-      animateEngine: 'scail2', // 'scail2' | 'minimax_h3' | 'wan22_animate'
+      animateTask: 'character_swap', // 'character_swap' | 'outfit_tryon'
       startFrame: null, // { filename, url }
       endFrame: null,   // { filename, url }
       editImages: [null, null, null], // [{ filename, url } | null, ...]
       editPreset: null,
-      animateImage: null, // { filename, url }
-      animateVideo: null, // { filename, url }
+      animateImage: null,     // { filename, url }
+      animateSideImage: null, // { filename, url } (outfit_tryon optional)
+      animateBackImage: null, // { filename, url } (outfit_tryon optional)
+      animateVideo: null,     // { filename, url }
       loras: [],        // all installed loras from /api/wan/loras
       mountedLoras: [], // [{ name, strength, target, pair_name }]
       activeJobId: null,
@@ -2550,16 +2552,10 @@
       orderHint: '图 1 = 身体目标，图 2 = 人脸参考（连同发型整头替换）',
     },
   };
-  const SCAIL2_RES_PRESETS = [
-    { val: '576x1024', label: '576×1024 (竖屏推荐)' },
-    { val: '1024x576', label: '1024×576 (横屏推荐)' },
-    { val: '480x832', label: '480×832 (极速竖屏)' },
-    { val: '832x480', label: '832×480 (极速横屏)' },
-  ];
   const MINIMAX_H3_RES_PRESETS = [
-    { val: '576x1024', label: '576×1024 (竖屏 32倍数)' },
-    { val: '1024x576', label: '1024×576 (横屏 32倍数)' },
-    { val: '768x1024', label: '768×1024 (人像 3:4)' },
+    { val: '576x1024', label: '576×1024 (竖屏推荐)' },
+    { val: '768x1344', label: '768×1344 (HD 竖屏)' },
+    { val: '1024x576', label: '1024×576 (横屏 16:9)' },
     { val: '768x768', label: '768×768 (正方 1:1)' },
   ];
   const I2V_LENGTH_OPTIONS = [
@@ -2567,47 +2563,14 @@
     { val: '81', label: '81 帧 (~5 秒)', selected: true },
     { val: '113', label: '113 帧 (~7 秒)' },
   ];
-  const SCAIL2_LENGTH_OPTIONS = [
-    { val: '0', label: '跟随原视频全长 (≤14.5s)', selected: true },
-    { val: '81', label: '81 帧 (~5.0s · 1段)' },
-    { val: '157', label: '157 帧 (~9.8s · 2段)' },
-    { val: '233', label: '233 帧 (~14.5s · 3段)' },
-  ];
-  const MINIMAX_H3_LENGTH_OPTIONS = [
-    { val: '124', label: '124 帧 (~5.2s · 推荐)', selected: true },
-    { val: '226', label: '226 帧 (~9.4s · 长舞)' },
-    { val: '0', label: '跟随原视频 (≤15s)' },
-  ];
-  const ANIMATE_LENGTH_OPTIONS = [
-    { val: '0', label: '跟随原视频全长 (≤13.8s)', selected: true },
-    { val: '77', label: '77 帧 (~4.8s · 1段极速)' },
-    { val: '149', label: '149 帧 (~9.3s · 2段推荐)' },
-    { val: '221', label: '221 帧 (~13.8s · 3段长舞)' },
-  ];
 
-  function syncScail2QualityDefaults() {
-    const qp = $('#wan-scail2-quality')?.value || 'sweetspot';
-    if ($('#wan-steps')) {
-      $('#wan-steps').value = qp === 'fast' ? '6' : (qp === 'hq' ? '24' : '10');
-    }
-    if ($('#wan-cfg')) {
-      $('#wan-cfg').value = qp === 'hq' ? '4.0' : '1.0';
-    }
-    if ($('#wan-shift')) {
-      $('#wan-shift').value = '5.0';
-    }
-    updateWanAdvBadge();
-  }
-
-  function setAnimateEngine(engine) {
-    state.wan.animateEngine = ['scail2', 'minimax_h3', 'wan22_animate'].includes(engine) ? engine : 'scail2';
-    $$('#wan-animate-engine-tabs .eng-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.animEngine === state.wan.animateEngine);
+  function setAnimateTask(task) {
+    state.wan.animateTask = task === 'outfit_tryon' ? 'outfit_tryon' : 'character_swap';
+    $$('#wan-animate-task-tabs .eng-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.animTask === state.wan.animateTask);
     });
     if (state.wan.mode === 'animate') {
       setWanMode('animate');
-    } else {
-      renderWanPackReadiness();
     }
   }
 
@@ -2625,115 +2588,105 @@
     const isT2I = state.wan.mode === 't2i';
     const isEdit = state.wan.mode === 'edit';
     const isAnimate = state.wan.mode === 'animate';
-    const animEng = state.wan.animateEngine || 'scail2';
-    const isScail2 = isAnimate && animEng === 'scail2';
-    const isH3 = isAnimate && animEng === 'minimax_h3';
-    const isLegacyAnim = isAnimate && animEng === 'wan22_animate';
+    const isOutfit = isAnimate && state.wan.animateTask === 'outfit_tryon';
+    const isCharSwap = isAnimate && !isOutfit;
 
     $('#wan-frames-section')?.classList.toggle('hidden', !isI2V);
     $('#wan-edit-section')?.classList.toggle('hidden', !isEdit);
     $('#wan-animate-section')?.classList.toggle('hidden', !isAnimate);
+    $('#wan-animate-outfit-extra')?.classList.toggle('hidden', !isOutfit);
     $('#wan-main-prompt-wrap')?.classList.toggle('hidden', isAnimate);
     $('#wan-animate-prompt-acc')?.classList.toggle('hidden', !isAnimate);
-    $('#wan-length-row')?.classList.toggle('hidden', !(isI2V || isAnimate));
+    $('#wan-length-row')?.classList.toggle('hidden', !isI2V);
+    $('#wan-duration-row')?.classList.toggle('hidden', !isAnimate);
+    $('#wan-duration-hint')?.classList.toggle('hidden', !isAnimate);
     $('#wan-batch-row')?.classList.toggle('hidden', !isT2I);
-    $('#wan-scail2-quality-row')?.classList.toggle('hidden', !isScail2);
-    $('#wan-lightning-row')?.classList.toggle('hidden', isScail2);
-    $('#wan-replacement-mode-row')?.classList.toggle('hidden', !isScail2);
+    $('#wan-lightning-row')?.classList.remove('hidden');
+    $('#wan-charswap-lora-row')?.classList.toggle('hidden', !isCharSwap);
     $('#wan-preserve-makeup-row')?.classList.toggle('hidden', !isEdit);
     $('#wan-keep-audio-row')?.classList.toggle('hidden', !isAnimate);
     $('#wan-res-preset')?.closest('.param-grid-2')?.classList.toggle('single-col', isEdit);
     syncMakeupPromptAccVisibility();
 
+    if (isAnimate) {
+      const imgLbl = $('#wan-animate-img-label');
+      if (imgLbl) {
+        imgLbl.innerHTML = isOutfit
+          ? '服装正面 <em class="req-star">*</em>'
+          : '人物参考图 <em class="req-star">*</em>';
+      }
+      const imgHint = $('#wan-animate-img-hint');
+      if (imgHint) {
+        imgHint.textContent = isOutfit ? '点击或拖入正面服装' : '点击或拖入人物照';
+      }
+      const animTip = $('#wan-animate-tip');
+      if (animTip) {
+        animTip.textContent = isOutfit
+          ? '建议裁去模特头与腿，仅留目标服装（支持 1～3 张多视角）。'
+          : '全身舞请配全身人物照，MiniMax-H3 24fps 全模态驱动。';
+      }
+    }
+
     const lenLbl = $('#wan-length-label');
     if (lenLbl) {
-      lenLbl.textContent = isH3 ? '视频帧数 (24fps)' : '视频帧数 (16fps)';
+      lenLbl.textContent = '视频帧数 (16fps)';
     }
     const lenSel = $('#wan-length');
-    if (lenSel && (isI2V || isAnimate)) {
-      const opts = isScail2
-        ? SCAIL2_LENGTH_OPTIONS
-        : (isH3 ? MINIMAX_H3_LENGTH_OPTIONS : (isLegacyAnim ? ANIMATE_LENGTH_OPTIONS : I2V_LENGTH_OPTIONS));
-      lenSel.innerHTML = opts.map((o) => `<option value="${o.val}" ${o.selected ? 'selected' : ''}>${o.label}</option>`).join('');
+    if (lenSel && isI2V) {
+      lenSel.innerHTML = I2V_LENGTH_OPTIONS.map((o) => `<option value="${o.val}" ${o.selected ? 'selected' : ''}>${o.label}</option>`).join('');
     }
 
     const resSel = $('#wan-res-preset');
     if (resSel) {
-      const presets = isScail2
-        ? SCAIL2_RES_PRESETS
-        : (isH3
-          ? MINIMAX_H3_RES_PRESETS
-          : ((isI2V || isLegacyAnim) ? WAN_I2V_PRESETS : (isEdit ? QWEN_EDIT_PRESETS : QWEN_T2I_PRESETS)));
+      const presets = isAnimate
+        ? MINIMAX_H3_RES_PRESETS
+        : (isI2V ? WAN_I2V_PRESETS : (isEdit ? QWEN_EDIT_PRESETS : QWEN_T2I_PRESETS));
       resSel.innerHTML = presets.map((p) => `<option value="${p.val}">${p.label}</option>`).join('');
-    }
-    const animTip = $('#wan-animate-tip');
-    if (animTip && isAnimate) {
-      animTip.textContent = isScail2
-        ? '实景融合最清晰（10步甜点档），全身舞请配全身照。'
-        : (isH3
-          ? '33B 24fps 全模态实验引擎（需 40GB+ 显存）。'
-          : '旧版兼容模式，全身舞请配全身照避免裁切。');
     }
     const promptEl = $('#wan-prompt');
     if (promptEl) {
-      promptEl.placeholder = isAnimate
-        ? '可选：补充光影、场景或服装风格描述（留空按原舞蹈视频动作驱动）...'
-        : '描述主体动作、镜头运动、光影氛围（英文效果更佳）...';
+      promptEl.placeholder = '描述主体动作、镜头运动、光影氛围（英文效果更佳）...';
     }
     const genLbl = $('#btn-wan-generate-label');
     if (genLbl) {
       genLbl.textContent = isI2V
         ? '✨ 开始生成视频 (Wan 2.2)'
-        : (isScail2
-          ? '💃 开始动作迁移 (SCAIL-2)'
-          : (isH3
-            ? '💃 开始动作迁移 (MiniMax-H3)'
-            : (isLegacyAnim
-              ? '💃 开始动作迁移 (Wan 旧版)'
-              : (isEdit ? '🎨 开始多图换装 / 视图 (Qwen-Edit)' : '✨ 开始文生图 (Qwen-Image)'))));
+        : (isOutfit
+          ? '👗 开始只换装 (MiniMax-H3)'
+          : (isCharSwap
+            ? '💃 开始整体换人 (MiniMax-H3)'
+            : (isEdit ? '🎨 开始多图换装 / 视图 (Qwen-Edit)' : '✨ 开始文生图 (Qwen-Image)')));
     }
     const lightTitle = $('#wan-lightning-title');
     if (lightTitle) {
-      lightTitle.textContent = isH3
-        ? '8 步 Turbo v1.1 加速'
-        : (isLegacyAnim ? '6 步极速加速 (LightX2V)' : '4 步极速加速 (Lightning)');
+      lightTitle.textContent = isAnimate ? '8 步极速 Turbo' : '4 步极速加速 (Lightning)';
     }
     const lightDesc = $('#wan-lightning-desc');
     if (lightDesc) {
-      lightDesc.textContent = isH3
-        ? '开：8 步 Turbo 极速 · 关：24 步完整采样'
-        : (isLegacyAnim
-          ? '开：6 步 LightX2V 极速 · 关：20 步精修'
-          : (isEdit
-            ? '开：4 步极速 (~11s) · 关：20 步高保真'
-            : '自动挂载内置加速 LoRA，速度提升 5×'));
+      lightDesc.textContent = isAnimate
+        ? '开：8 步极速 · 关：24 步完整采样'
+        : (isEdit
+          ? '开：4 步极速 (~11s) · 关：20 步高保真'
+          : '自动挂载内置加速 LoRA，速度提升 5×');
     }
-    if (isScail2) {
-      syncScail2QualityDefaults();
-    } else {
-      const fastOn = !!$('#wan-opt-lightning')?.checked;
-      if ($('#wan-steps')) {
-        $('#wan-steps').value = fastOn ? (isH3 ? '8' : (isLegacyAnim ? '6' : '4')) : (isH3 ? '24' : '20');
-      }
-      if ($('#wan-cfg')) {
-        $('#wan-cfg').value = fastOn ? '1.0' : '3.5';
-      }
-      const shiftEl = $('#wan-shift');
-      if (shiftEl) {
-        shiftEl.value = isH3 ? '6.0' : (isLegacyAnim ? '8.0' : (isI2V ? '5.0' : '3.0'));
-      }
+    const fastOn = !!$('#wan-opt-lightning')?.checked;
+    if ($('#wan-steps')) {
+      $('#wan-steps').value = fastOn ? (isAnimate ? '8' : '4') : (isAnimate ? '24' : '20');
+    }
+    if ($('#wan-cfg')) {
+      $('#wan-cfg').value = fastOn ? '1.0' : '3.5';
+    }
+    const shiftEl = $('#wan-shift');
+    if (shiftEl) {
+      shiftEl.value = isAnimate ? '6.0' : (isI2V ? '5.0' : '3.0');
     }
     const hint = $('#lora-modal-target-hint');
     if (hint) {
       hint.textContent = isI2V
         ? '当前目标引擎：Wan 2.2 I2V-A14B'
-        : (isScail2
-          ? '当前目标引擎：SCAIL-2 14B'
-          : (isH3
-            ? '当前目标引擎：MiniMax-H3 Ref2VA'
-            : (isLegacyAnim
-              ? '当前目标引擎：Wan 2.2 Animate-14B'
-              : (isEdit ? '当前目标引擎：Qwen-Image-Edit-2509' : '当前目标引擎：Qwen-Image T2I'))));
+        : (isAnimate
+          ? '当前目标引擎：MiniMax-H3 Ref2VA'
+          : (isEdit ? '当前目标引擎：Qwen-Image-Edit-2509' : '当前目标引擎：Qwen-Image T2I'));
     }
     updateWanAdvBadge();
     renderWanPackReadiness();
@@ -2764,7 +2717,7 @@
   function modeToPackId(mode) {
     if (mode === 'i2v') return 'wan22_i2v';
     if (mode === 'edit') return 'qwen_image_edit';
-    if (mode === 'animate') return state.wan.animateEngine || 'scail2';
+    if (mode === 'animate') return 'minimax_h3';
     return 'qwen_image';
   }
 
@@ -2782,12 +2735,11 @@
 
   function renderWanPackReadiness() {
     const online = !!state.wan.online;
-    const animPack = state.wan.animateEngine || 'scail2';
     const dotMap = {
       i2v: ['#wan-dot-i2v', 'wan22_i2v'],
       t2i: ['#wan-dot-t2i', 'qwen_image'],
       edit: ['#wan-dot-edit', 'qwen_image_edit'],
-      animate: ['#wan-dot-animate', animPack],
+      animate: ['#wan-dot-animate', 'minimax_h3'],
     };
     for (const [, [sel, pack]] of Object.entries(dotMap)) {
       const dot = $(sel);
@@ -2804,9 +2756,7 @@
         wan22_i2v: 'Wan 2.2 视频底模未预载 · 点生成自动补拉',
         qwen_image: 'Qwen 文生图底模未预载 · 点生成自动补拉',
         qwen_image_edit: 'Qwen-Edit 底模未预载 · 点生成自动补拉',
-        scail2: 'SCAIL-2 底模未预载 · 点生成自动补拉',
         minimax_h3: 'MiniMax-H3 底模未预载 (~39GB) · 点生成自动补拉',
-        wan22_animate: 'Wan Animate 旧版底模未预载 · 点生成自动补拉',
       };
       const txt = $('#wan-pack-notice-text');
       if (txt) txt.textContent = nameMap[curPack] || '底模未预载 · 点生成自动补拉';
@@ -2814,25 +2764,28 @@
   }
 
   function renderWanAnimateSlots() {
-    const imgItem = state.wan.animateImage;
-    const imgDz = $('#wan-animate-img-dz');
-    const imgEl = $('#wan-animate-img-preview');
-    const imgEmpty = $('#wan-animate-img-empty');
-    const imgClr = $('#btn-clear-animate-img');
-    if (imgDz) {
-      if (imgItem && imgItem.url) {
-        imgDz.classList.add('has-image');
-        imgEl.src = imgItem.url;
-        imgEl.classList.remove('hidden');
-        imgEmpty.classList.add('hidden');
-        imgClr?.classList.remove('hidden');
+    const bindImgSlot = (item, dzSel, imgSel, emptySel, clrSel) => {
+      const dz = $(dzSel);
+      const img = $(imgSel);
+      const empty = $(emptySel);
+      const clr = $(clrSel);
+      if (!dz) return;
+      if (item && item.url) {
+        dz.classList.add('has-image');
+        img.src = item.url;
+        img.classList.remove('hidden');
+        empty.classList.add('hidden');
+        clr?.classList.remove('hidden');
       } else {
-        imgDz.classList.remove('has-image');
-        imgEl.classList.add('hidden');
-        imgEmpty.classList.remove('hidden');
-        imgClr?.classList.add('hidden');
+        dz.classList.remove('has-image');
+        img.classList.add('hidden');
+        empty.classList.remove('hidden');
+        clr?.classList.add('hidden');
       }
-    }
+    };
+    bindImgSlot(state.wan.animateImage, '#wan-animate-img-dz', '#wan-animate-img-preview', '#wan-animate-img-empty', '#btn-clear-animate-img');
+    bindImgSlot(state.wan.animateSideImage, '#wan-animate-side-dz', '#wan-animate-side-preview', '#wan-animate-side-empty', '#btn-clear-animate-side');
+    bindImgSlot(state.wan.animateBackImage, '#wan-animate-back-dz', '#wan-animate-back-preview', '#wan-animate-back-empty', '#btn-clear-animate-back');
 
     const vidItem = state.wan.animateVideo;
     const vidDz = $('#wan-animate-vid-dz');
@@ -3052,7 +3005,15 @@
       } else if (slot === 'animate_img') {
         state.wan.animateImage = frameObj;
         renderWanAnimateSlots();
-        showToast(`已载入人物参考图：${file.name}`, 'success');
+        showToast(`已载入${state.wan.animateTask === 'outfit_tryon' ? '服装正面图' : '人物参考图'}：${file.name}`, 'success');
+      } else if (slot === 'animate_side') {
+        state.wan.animateSideImage = frameObj;
+        renderWanAnimateSlots();
+        showToast(`已载入服装侧面图：${file.name}`, 'success');
+      } else if (slot === 'animate_back') {
+        state.wan.animateBackImage = frameObj;
+        renderWanAnimateSlots();
+        showToast(`已载入服装背面图：${file.name}`, 'success');
       } else if (slot === 'animate_vid') {
         state.wan.animateVideo = frameObj;
         renderWanAnimateSlots();
@@ -3160,16 +3121,28 @@
   }
 
   async function openAnimateAssetPickerModal() {
-    let pickCat = 'heads';
+    let pickCat = state.wan.animateTask === 'outfit_tryon' ? 'inputs' : 'heads';
+    const isOutfit = state.wan.animateTask === 'outfit_tryon';
+    const defaultImgSlot = !state.wan.animateImage ? 'front' : (!state.wan.animateSideImage ? 'side' : 'back');
     openModal({
-      title: '从资产库导入动作迁移素材',
+      title: isOutfit ? '从资产库导入服装图 / 舞蹈视频' : '从资产库导入动作迁移素材',
       bodyHtml: `
         <div class="edit-picker-bar">
           <div class="segmented" id="anim-picker-cats">
-            <button type="button" class="seg-btn active" data-acat="heads">AI 人物库 (图)</button>
-            <button type="button" class="seg-btn" data-acat="inputs">上传素材 (图/视频)</button>
-            <button type="button" class="seg-btn" data-acat="outputs">生成产物 (图/视频)</button>
+            <button type="button" class="seg-btn ${pickCat === 'heads' ? 'active' : ''}" data-acat="heads">AI 人物库 (图)</button>
+            <button type="button" class="seg-btn ${pickCat === 'inputs' ? 'active' : ''}" data-acat="inputs">上传素材 (图/视频)</button>
+            <button type="button" class="seg-btn ${pickCat === 'outputs' ? 'active' : ''}" data-acat="outputs">生成产物 (图/视频)</button>
           </div>
+          ${isOutfit ? `
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;">
+              <span>图片导入到</span>
+              <select id="anim-picker-img-slot" class="select-input select-sm" style="width:94px;">
+                <option value="front" ${defaultImgSlot === 'front' ? 'selected' : ''}>服装正面</option>
+                <option value="side" ${defaultImgSlot === 'side' ? 'selected' : ''}>服装侧面</option>
+                <option value="back" ${defaultImgSlot === 'back' ? 'selected' : ''}>服装背面</option>
+              </select>
+            </label>
+          ` : ''}
         </div>
         <div class="edit-picker-grid" id="anim-picker-grid">
           <div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">正在加载资产...</div>
@@ -3228,8 +3201,17 @@
           state.wan.animateVideo = obj;
           showToast(`已导入舞蹈参考视频：${name}`, 'success');
         } else {
-          state.wan.animateImage = obj;
-          showToast(`已导入人物参考图：${name}`, 'success');
+          const slotSel = isOutfit ? ($('#anim-picker-img-slot')?.value || 'front') : 'front';
+          if (slotSel === 'side') {
+            state.wan.animateSideImage = obj;
+            showToast(`已导入服装侧面图：${name}`, 'success');
+          } else if (slotSel === 'back') {
+            state.wan.animateBackImage = obj;
+            showToast(`已导入服装背面图：${name}`, 'success');
+          } else {
+            state.wan.animateImage = obj;
+            showToast(`已导入${isOutfit ? '服装正面图' : '人物参考图'}：${name}`, 'success');
+          }
         }
         renderWanAnimateSlots();
         closeModal();
@@ -3531,10 +3513,9 @@
       btn.addEventListener('click', () => setWanMode(btn.dataset.wanMode));
     });
 
-    $$('#wan-animate-engine-tabs .eng-btn').forEach((btn) => {
-      btn.addEventListener('click', () => setAnimateEngine(btn.dataset.animEngine));
+    $$('#wan-animate-task-tabs .eng-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setAnimateTask(btn.dataset.animTask));
     });
-    $('#wan-scail2-quality')?.addEventListener('change', syncScail2QualityDefaults);
 
     $('#btn-wan-refresh')?.addEventListener('click', async () => {
       await loadWanHealth(true);
@@ -3564,10 +3545,14 @@
     $('#btn-clear-start-frame')?.addEventListener('click', () => { state.wan.startFrame = null; renderWanFrames(); });
     $('#btn-clear-end-frame')?.addEventListener('click', () => { state.wan.endFrame = null; renderWanFrames(); });
 
-    // Wan Animate dropzones + asset picker
+    // MiniMax-H3 Animate dropzones + asset picker
     setupFrameDz('#wan-animate-img-dz', '#wan-animate-img-input', 'animate_img');
+    setupFrameDz('#wan-animate-side-dz', '#wan-animate-side-input', 'animate_side');
+    setupFrameDz('#wan-animate-back-dz', '#wan-animate-back-input', 'animate_back');
     setupFrameDz('#wan-animate-vid-dz', '#wan-animate-vid-input', 'animate_vid');
     $('#btn-clear-animate-img')?.addEventListener('click', () => { state.wan.animateImage = null; renderWanAnimateSlots(); });
+    $('#btn-clear-animate-side')?.addEventListener('click', (e) => { e.stopPropagation(); state.wan.animateSideImage = null; renderWanAnimateSlots(); });
+    $('#btn-clear-animate-back')?.addEventListener('click', (e) => { e.stopPropagation(); state.wan.animateBackImage = null; renderWanAnimateSlots(); });
     $('#btn-clear-animate-vid')?.addEventListener('click', () => { state.wan.animateVideo = null; renderWanAnimateSlots(); });
     $('#btn-animate-pick-asset')?.addEventListener('click', openAnimateAssetPickerModal);
 
@@ -3656,9 +3641,8 @@
     // Lightning toggle syncs default steps & cfg
     $('#wan-opt-lightning')?.addEventListener('change', (e) => {
       const fast = e.target.checked;
-      const isH3 = state.wan.mode === 'animate' && state.wan.animateEngine === 'minimax_h3';
-      const isLegacyAnim = state.wan.mode === 'animate' && state.wan.animateEngine === 'wan22_animate';
-      $('#wan-steps').value = fast ? (isH3 ? '8' : (isLegacyAnim ? '6' : '4')) : (isH3 ? '24' : '20');
+      const isAnim = state.wan.mode === 'animate';
+      $('#wan-steps').value = fast ? (isAnim ? '8' : '4') : (isAnim ? '24' : '20');
       $('#wan-cfg').value = fast ? '1.0' : '3.5';
       updateWanAdvBadge();
     });
@@ -3796,71 +3780,46 @@
         } else if (state.wan.mode === 'animate') {
           const refImg = state.wan.animateImage?.filename;
           const drvVid = state.wan.animateVideo?.filename;
+          const isOutfit = state.wan.animateTask === 'outfit_tryon';
           if (!refImg || !drvVid) {
-            showToast('请先上传人物参考图与舞蹈参考视频', 'warning', '缺少参考素材');
+            showToast(
+              isOutfit ? '请先上传服装正面图与舞蹈参考视频' : '请先上传人物参考图与舞蹈参考视频',
+              'warning',
+              '缺少参考素材',
+            );
             return;
           }
-          const eng = state.wan.animateEngine || 'scail2';
-          const rawLen = parseInt($('#wan-length')?.value, 10);
-          endpoint = '/api/wan/generate/animate';
-          if (eng === 'scail2') {
-            payload = {
-              engine: 'scail2',
-              reference_image: refImg,
-              driving_video: drvVid,
-              prompt: common.prompt,
-              negative_prompt: common.negative_prompt,
-              width: common.width,
-              height: common.height,
-              length: Number.isNaN(rawLen) ? 0 : rawLen,
-              fps: 16,
-              quality_preset: $('#wan-scail2-quality')?.value || 'sweetspot',
-              replacement_mode: !!$('#wan-opt-replacement-mode')?.checked,
-              keep_audio: !!$('#wan-opt-keep-audio')?.checked,
-              steps: common.steps,
-              cfg: common.cfg,
-              shift: common.shift,
-              seed: common.seed,
-              loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
-            };
-          } else if (eng === 'minimax_h3') {
-            payload = {
-              engine: 'minimax_h3',
-              reference_image: refImg,
-              driving_video: drvVid,
-              prompt: common.prompt,
-              width: common.width,
-              height: common.height,
-              length: Number.isNaN(rawLen) ? 124 : rawLen,
-              fps: 24,
-              use_lightning: common.use_lightning,
-              keep_audio: !!$('#wan-opt-keep-audio')?.checked,
-              steps: common.steps,
-              shift_video: common.shift,
-              seed: common.seed,
-              loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
-            };
-          } else {
-            payload = {
-              engine: 'wan22_animate',
-              reference_image: refImg,
-              driving_video: drvVid,
-              prompt: common.prompt,
-              negative_prompt: common.negative_prompt,
-              width: common.width,
-              height: common.height,
-              length: Number.isNaN(rawLen) ? 0 : rawLen,
-              fps: 16,
-              use_lightning: common.use_lightning,
-              use_relight: false,
-              keep_audio: !!$('#wan-opt-keep-audio')?.checked,
-              steps: common.steps,
-              cfg: common.cfg,
-              shift: common.shift,
-              seed: common.seed,
-              loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
-            };
+          const rawDurStr = ($('#wan-duration-sec')?.value ?? '').trim();
+          let durationSec = 0;
+          if (rawDurStr !== '') {
+            const parsed = parseFloat(rawDurStr);
+            if (!Number.isNaN(parsed) && parsed > 0) {
+              durationSec = Math.min(15, parsed);
+            }
           }
+          const extraRefs = isOutfit
+            ? [state.wan.animateSideImage?.filename, state.wan.animateBackImage?.filename].filter(Boolean)
+            : [];
+          endpoint = '/api/wan/generate/animate';
+          payload = {
+            engine: 'minimax_h3',
+            mode: isOutfit ? 'outfit_tryon' : 'character_swap',
+            use_charswap_lora: isOutfit ? false : !!$('#wan-opt-charswap-lora')?.checked,
+            reference_image: refImg,
+            extra_reference_images: extraRefs,
+            driving_video: drvVid,
+            prompt: common.prompt,
+            width: common.width,
+            height: common.height,
+            duration_sec: durationSec,
+            fps: 24,
+            use_lightning: common.use_lightning,
+            keep_audio: !!$('#wan-opt-keep-audio')?.checked,
+            steps: common.steps,
+            shift_video: common.shift,
+            seed: common.seed,
+            loras: state.wan.mountedLoras.map((l) => ({ name: l.name, strength: l.strength })),
+          };
         } else if (state.wan.mode === 'edit') {
           const img1 = state.wan.editImages[0]?.filename;
           if (!img1) {
@@ -4036,9 +3995,9 @@
     const params = new URLSearchParams(window.location.search);
     const initTab = params.get('tab');
     const initWanMode = params.get('mode');
-    const initEngine = params.get('engine');
-    if (initEngine && ['scail2', 'minimax_h3', 'wan22_animate'].includes(initEngine)) {
-      setAnimateEngine(initEngine);
+    const initTask = params.get('task');
+    if (initTask && ['character_swap', 'outfit_tryon'].includes(initTask)) {
+      setAnimateTask(initTask);
     }
     if (initWanMode && ['i2v', 't2i', 'edit', 'animate'].includes(initWanMode)) {
       setWanMode(initWanMode);

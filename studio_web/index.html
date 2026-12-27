@@ -553,28 +553,27 @@
           </div>
         </div>
 
-        <!-- Motion Transfer (SCAIL-2 / MiniMax-H3 / Wan 2.2 Animate) -->
+        <!-- Motion Transfer (MiniMax-H3: Character Swap / Outfit Try-On) -->
         <div class="sb-section hidden" id="wan-animate-section">
           <div class="sb-head">
-            <span class="sb-title">动作迁移引擎与素材</span>
+            <span class="sb-title">动作迁移 · MiniMax-H3</span>
             <button type="button" class="link-btn" id="btn-animate-pick-asset">+ 从资产库导入</button>
           </div>
-          <div class="engine-segmented" id="wan-animate-engine-tabs" role="tablist" aria-label="动作迁移引擎选择">
-            <button type="button" class="eng-btn active" data-anim-engine="scail2" title="2026 新一代实景融合/最清晰（默认甜点档）">SCAIL-2 推荐</button>
-            <button type="button" class="eng-btn" data-anim-engine="minimax_h3" title="33B 全模态 24fps 实验引擎（需 40GB+ 显存）">MiniMax-H3</button>
-            <button type="button" class="eng-btn" data-anim-engine="wan22_animate" title="Wan 2.2 Animate 14B 旧版兼容">Wan 旧版</button>
+          <div class="engine-segmented two-col" id="wan-animate-task-tabs" role="tablist" aria-label="动作迁移任务模式">
+            <button type="button" class="eng-btn active" data-anim-task="character_swap">🧑 整体换人</button>
+            <button type="button" class="eng-btn" data-anim-task="outfit_tryon">👗 只换装</button>
           </div>
           <div class="frame-pair-grid">
             <div class="frame-slot">
               <div class="frame-slot-head">
-                <span class="field-label">人物参考图 <em class="req-star">*</em></span>
+                <span class="field-label" id="wan-animate-img-label">人物参考图 <em class="req-star">*</em></span>
                 <button type="button" class="link-btn text-muted hidden" id="btn-clear-animate-img">清除</button>
               </div>
-              <div class="frame-dropzone" id="wan-animate-img-dz" tabindex="0" role="button" aria-label="上传动作迁移人物参考图">
-                <img id="wan-animate-img-preview" class="frame-preview hidden" alt="人物参考图预览" />
+              <div class="frame-dropzone" id="wan-animate-img-dz" tabindex="0" role="button" aria-label="上传动作迁移主参考图">
+                <img id="wan-animate-img-preview" class="frame-preview hidden" alt="主参考图预览" />
                 <div class="frame-empty" id="wan-animate-img-empty">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  <span>点击或拖入人物照</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  <span id="wan-animate-img-hint">点击或拖入人物照</span>
                 </div>
                 <input type="file" id="wan-animate-img-input" accept="image/*" hidden />
               </div>
@@ -588,14 +587,39 @@
               <div class="frame-dropzone" id="wan-animate-vid-dz" tabindex="0" role="button" aria-label="上传动作迁移舞蹈参考视频">
                 <video id="wan-animate-vid-preview" class="frame-preview hidden" muted playsinline preload="metadata"></video>
                 <div class="frame-empty" id="wan-animate-vid-empty">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
                   <span>点击或拖入参考视频</span>
                 </div>
                 <input type="file" id="wan-animate-vid-input" accept="video/mp4,video/quicktime,video/webm,video/*" hidden />
               </div>
             </div>
           </div>
-          <div class="animate-tip" id="wan-animate-tip">SCAIL-2 实景融合最清晰，全身舞请配全身人物照。</div>
+
+          <div class="frame-pair-grid outfit-extra-grid hidden" id="wan-animate-outfit-extra">
+            <div class="frame-slot">
+              <div class="frame-dropzone outfit-sub-dz" id="wan-animate-side-dz" tabindex="0" role="button" aria-label="上传服装侧面参考图">
+                <img id="wan-animate-side-preview" class="frame-preview hidden" alt="服装侧面预览" />
+                <div class="frame-empty" id="wan-animate-side-empty">
+                  <span>+ 侧面图 (可选)</span>
+                </div>
+                <button type="button" class="sub-dz-clear hidden" id="btn-clear-animate-side" title="清除侧面图" aria-label="清除侧面图">✕</button>
+                <input type="file" id="wan-animate-side-input" accept="image/*" hidden />
+              </div>
+            </div>
+
+            <div class="frame-slot">
+              <div class="frame-dropzone outfit-sub-dz" id="wan-animate-back-dz" tabindex="0" role="button" aria-label="上传服装背面参考图">
+                <img id="wan-animate-back-preview" class="frame-preview hidden" alt="服装背面预览" />
+                <div class="frame-empty" id="wan-animate-back-empty">
+                  <span>+ 背面图 (可选)</span>
+                </div>
+                <button type="button" class="sub-dz-clear hidden" id="btn-clear-animate-back" title="清除背面图" aria-label="清除背面图">✕</button>
+                <input type="file" id="wan-animate-back-input" accept="image/*" hidden />
+              </div>
+            </div>
+          </div>
+
+          <div class="animate-tip" id="wan-animate-tip">全身舞请配全身人物照，MiniMax-H3 24fps 全模态驱动。</div>
         </div>
 
         <!-- Prompt Input (Primary + Unified Collapsible Optional Prompts) -->
@@ -647,6 +671,13 @@
                 <option value="113">113 帧 (~7 秒)</option>
               </select>
             </div>
+            <div class="field-row hidden" id="wan-duration-row">
+              <label class="field-label" for="wan-duration-sec">生成时长 (秒)</label>
+              <div class="duration-input-wrap">
+                <input type="number" id="wan-duration-sec" class="input-sm tabular" value="3" min="0" max="15" step="0.5" placeholder="0=全长" />
+                <span class="duration-unit">s</span>
+              </div>
+            </div>
             <div class="field-row hidden" id="wan-batch-row">
               <label class="field-label" for="wan-batch-size">生成张数</label>
               <select id="wan-batch-size" class="select-input select-sm">
@@ -656,15 +687,7 @@
               </select>
             </div>
           </div>
-
-          <div class="inline-param-row mt-6 hidden" id="wan-scail2-quality-row">
-            <label class="field-label" for="wan-scail2-quality">质量档位</label>
-            <select id="wan-scail2-quality" class="select-input select-sm">
-              <option value="sweetspot" selected>10步 甜点推荐 (~3.5min)</option>
-              <option value="fast">6步 极速预览</option>
-              <option value="hq">24步 无蒸馏精修</option>
-            </select>
-          </div>
+          <div class="duration-hint hidden" id="wan-duration-hint">建议 3s 验片后跑 10s 定稿（0 或留空 = 跟随原视频全长）</div>
 
           <div class="toggle-list mt-8">
             <label class="toggle-row" id="wan-lightning-row">
@@ -677,13 +700,13 @@
                 <span class="slider"></span>
               </span>
             </label>
-            <label class="toggle-row hidden" id="wan-replacement-mode-row" title="开启则将人物自然融入驱动视频的实景房间与光影；关闭则保留人物参考图的原始背景">
+            <label class="toggle-row hidden" id="wan-charswap-lora-row" title="开启 MiniMax-H3 CharSwap V1.5 锁脸 LoRA，强化人物面部与身份一致性">
               <div class="toggle-text">
-                <strong>实景房间无缝换人</strong>
-                <span>开：融入视频原实景 · 关：保留参考图背景</span>
+                <strong>✨ 锁脸微调 (CharSwap V1.5)</strong>
+                <span>锁定人物五官与身份一致性</span>
               </div>
               <span class="switch">
-                <input type="checkbox" id="wan-opt-replacement-mode" checked />
+                <input type="checkbox" id="wan-opt-charswap-lora" checked />
                 <span class="slider"></span>
               </span>
             </label>
