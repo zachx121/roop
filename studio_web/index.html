@@ -470,6 +470,7 @@
                 </div>
                 <input type="file" id="wan-start-input" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-start-fname"></div>
             </div>
 
             <div class="frame-slot">
@@ -485,6 +486,7 @@
                 </div>
                 <input type="file" id="wan-end-input" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-end-fname"></div>
             </div>
           </div>
         </div>
@@ -509,6 +511,7 @@
                 </div>
                 <input type="file" id="wan-edit-input-1" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-edit-fname-1"></div>
             </div>
 
             <div class="frame-slot">
@@ -524,6 +527,7 @@
                 </div>
                 <input type="file" id="wan-edit-input-2" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-edit-fname-2"></div>
             </div>
 
             <div class="frame-slot">
@@ -539,6 +543,7 @@
                 </div>
                 <input type="file" id="wan-edit-input-3" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-edit-fname-3"></div>
             </div>
           </div>
 
@@ -572,26 +577,28 @@
               <div class="frame-dropzone" id="wan-animate-img-dz" tabindex="0" role="button" aria-label="上传动作迁移主参考图">
                 <img id="wan-animate-img-preview" class="frame-preview hidden" alt="主参考图预览" />
                 <div class="frame-empty" id="wan-animate-img-empty">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                   <span id="wan-animate-img-hint">点击或拖入人物照</span>
                 </div>
                 <input type="file" id="wan-animate-img-input" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-animate-img-fname"></div>
             </div>
 
             <div class="frame-slot">
               <div class="frame-slot-head">
-                <span class="field-label">舞蹈参考视频 <em class="req-star">*</em></span>
+                <span class="field-label">参考视频 <em class="req-star">*</em></span>
                 <button type="button" class="link-btn text-muted hidden" id="btn-clear-animate-vid">清除</button>
               </div>
-              <div class="frame-dropzone" id="wan-animate-vid-dz" tabindex="0" role="button" aria-label="上传动作迁移舞蹈参考视频">
-                <video id="wan-animate-vid-preview" class="frame-preview hidden" muted playsinline preload="metadata"></video>
+              <div class="frame-dropzone" id="wan-animate-vid-dz" tabindex="0" role="button" aria-label="上传动作迁移参考视频">
+                <video id="wan-animate-vid-preview" class="frame-preview hidden" muted playsinline preload="auto"></video>
                 <div class="frame-empty" id="wan-animate-vid-empty">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
                   <span>点击或拖入参考视频</span>
                 </div>
                 <input type="file" id="wan-animate-vid-input" accept="video/mp4,video/quicktime,video/webm,video/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-animate-vid-fname"></div>
             </div>
           </div>
 
@@ -605,6 +612,7 @@
                 <button type="button" class="sub-dz-clear hidden" id="btn-clear-animate-side" title="清除侧面图" aria-label="清除侧面图">✕</button>
                 <input type="file" id="wan-animate-side-input" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-animate-side-fname"></div>
             </div>
 
             <div class="frame-slot">
@@ -616,10 +624,11 @@
                 <button type="button" class="sub-dz-clear hidden" id="btn-clear-animate-back" title="清除背面图" aria-label="清除背面图">✕</button>
                 <input type="file" id="wan-animate-back-input" accept="image/*" hidden />
               </div>
+              <div class="slot-fname-bar hidden" id="wan-animate-back-fname"></div>
             </div>
           </div>
 
-          <div class="animate-tip" id="wan-animate-tip">全身舞请配全身人物照，MiniMax-H3 24fps 全模态驱动。</div>
+          <div class="animate-tip" id="wan-animate-tip">全身动作请配全身人物照，MiniMax-H3 24fps 全模态驱动。</div>
         </div>
 
         <!-- Prompt Input (Primary + Unified Collapsible Optional Prompts) -->
@@ -638,7 +647,7 @@
               <span class="badge badge-neutral" id="wan-animate-prompt-badge">可选</span>
             </summary>
             <div class="sb-acc-body">
-              <textarea id="wan-animate-prompt" class="textarea-input" rows="2" placeholder="可选：补充光影、场景或服装风格描述（留空按原舞蹈视频驱动）..."></textarea>
+              <textarea id="wan-animate-prompt" class="textarea-input" rows="2" placeholder="可选：补充光影、场景或服装风格描述（留空按参考视频动作驱动）..."></textarea>
             </div>
           </details>
 
@@ -695,35 +704,23 @@
                 <strong id="wan-lightning-title">4 步极速加速 (Lightning)</strong>
                 <span id="wan-lightning-desc">自动挂载内置加速 LoRA，速度提升 5×</span>
               </div>
-              <span class="switch">
-                <input type="checkbox" id="wan-opt-lightning" checked />
-                <span class="slider"></span>
-              </span>
+              <input type="checkbox" id="wan-opt-lightning" class="switch" checked />
             </label>
             <label class="toggle-row hidden" id="wan-charswap-lora-row" title="开启 MiniMax-H3 CharSwap V1.5 锁脸 LoRA，强化人物面部与身份一致性">
               <div class="toggle-text">
                 <strong>✨ 锁脸微调 (CharSwap V1.5)</strong>
                 <span>锁定人物五官与身份一致性</span>
               </div>
-              <span class="switch">
-                <input type="checkbox" id="wan-opt-charswap-lora" checked />
-                <span class="slider"></span>
-              </span>
+              <input type="checkbox" id="wan-opt-charswap-lora" class="switch" checked />
             </label>
             <div class="edit-toggle-pair hidden" id="wan-edit-toggles-pair">
               <label class="toggle-chip" id="wan-auto-face-lock-row" title="同图内自动串联 Pass 1.5 BFS Face V1 锁脸（复刻图1五官，不换发型不改比例）">
                 <span>🔒 自动锁脸 (BFS)</span>
-                <span class="switch switch-xs">
-                  <input type="checkbox" id="wan-opt-auto-face-lock" />
-                  <span class="slider"></span>
-                </span>
+                <input type="checkbox" id="wan-opt-auto-face-lock" class="switch switch-sm" />
               </label>
               <label class="toggle-chip" id="wan-preserve-makeup-row" title="追加一轮 4 步原生妆容迁移，保留原发型与头身比，解决仅换五官妆容变淡">
                 <span>✨ 妆容复刻</span>
-                <span class="switch switch-xs">
-                  <input type="checkbox" id="wan-opt-preserve-makeup" />
-                  <span class="slider"></span>
-                </span>
+                <input type="checkbox" id="wan-opt-preserve-makeup" class="switch switch-sm" />
               </label>
             </div>
             <details class="sb-accordion prompt-acc hidden" id="wan-makeup-prompt-acc">
@@ -741,12 +738,9 @@
             <label class="toggle-row hidden" id="wan-keep-audio-row">
               <div class="toggle-text">
                 <strong>保留原视频音轨</strong>
-                <span>自动将舞蹈参考视频的原声音乐合并回成品</span>
+                <span>自动将参考视频的原声音轨合并回成品</span>
               </div>
-              <span class="switch">
-                <input type="checkbox" id="wan-opt-keep-audio" checked />
-                <span class="slider"></span>
-              </span>
+              <input type="checkbox" id="wan-opt-keep-audio" class="switch" checked />
             </label>
           </div>
         </div>

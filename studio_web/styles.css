@@ -2479,7 +2479,7 @@ html, body {
 }
 
 .create-sidebar .edit-dropzone {
-  height: 74px;
+  height: 128px;
 }
 
 .mt-6 {
@@ -2566,12 +2566,12 @@ html, body {
 }
 
 .edit-dropzone {
-  height: 60px;
+  height: 128px;
 }
 
 .edit-dropzone .frame-empty {
   font-size: 10.5px;
-  gap: 2px;
+  gap: 3px;
   padding: 4px;
 }
 
@@ -2609,23 +2609,6 @@ html, body {
 .toggle-chip:hover {
   border-color: var(--indigo-border);
   background: #ffffff;
-}
-
-.switch.switch-xs {
-  width: 28px;
-  height: 16px;
-  flex-shrink: 0;
-}
-
-.switch.switch-xs .slider::before {
-  width: 12px;
-  height: 12px;
-  left: 2px;
-  top: 2px;
-}
-
-.switch.switch-xs input:checked + .slider::before {
-  transform: translateX(12px);
 }
 
 .engine-segmented {
@@ -2672,7 +2655,7 @@ html, body {
 }
 
 #wan-animate-section .frame-dropzone {
-  height: 66px;
+  height: 176px;
 }
 
 #wan-animate-section .outfit-extra-grid {
@@ -2680,7 +2663,12 @@ html, body {
 }
 
 #wan-animate-section .outfit-sub-dz {
-  height: 36px;
+  height: 38px;
+  transition: height 0.16s ease, border-color 0.14s, background 0.14s;
+}
+
+#wan-animate-section .outfit-sub-dz.has-image {
+  height: 156px;
 }
 
 .sub-dz-clear {
@@ -2832,9 +2820,11 @@ html, body {
 }
 
 .frame-slot {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .frame-slot-head {
@@ -2850,7 +2840,7 @@ html, body {
 
 .frame-dropzone {
   position: relative;
-  height: 104px;
+  height: 176px;
   border-radius: 9px;
   border: 1.5px dashed #cbd5e1;
   background: var(--bg-subtle);
@@ -2860,6 +2850,56 @@ html, body {
   align-items: center;
   justify-content: center;
   transition: border-color 0.14s, background 0.14s;
+}
+
+/* Filename strip below dropzone + 0ms instant hover tooltip */
+.slot-fname-bar {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-sec);
+  line-height: 1.3;
+  cursor: default;
+}
+
+.slot-fname-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot-fname-bar[data-fullname]:hover::after {
+  content: attr(data-fullname);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 1200;
+  min-width: max-content;
+  max-width: 290px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.36);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-all;
+  pointer-events: none;
+}
+
+.frame-slot:last-child .slot-fname-bar[data-fullname]:hover::after {
+  left: auto;
+  right: 0;
 }
 
 .frame-dropzone:hover, .frame-dropzone.drag-over {
@@ -2995,8 +3035,13 @@ html, body {
 }
 
 .create-submit-bar {
-  margin-top: auto;
-  padding-top: 4px;
+  position: sticky;
+  bottom: -12px;
+  margin: auto -14px -12px;
+  padding: 10px 14px 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, #ffffff 26%);
+  border-top: 1px solid var(--border);
+  z-index: 20;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

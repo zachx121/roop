@@ -2623,7 +2623,7 @@
       if (animTip) {
         animTip.textContent = isOutfit
           ? '建议裁去模特头与腿，仅留目标服装（支持 1～3 张多视角）。'
-          : '全身舞请配全身人物照，MiniMax-H3 24fps 全模态驱动。';
+          : '全身动作请配全身人物照，MiniMax-H3 24fps 全模态驱动。';
       }
     }
 
@@ -2763,8 +2763,25 @@
     }
   }
 
+  function setSlotFilenameBar(sel, filename) {
+    const el = $(sel);
+    if (!el) return;
+    const name = (filename || '').trim();
+    if (name) {
+      el.dataset.fullname = name;
+      el.title = name;
+      el.innerHTML = `<span class="slot-fname-text">${escHtml(name)}</span>`;
+      el.classList.remove('hidden');
+    } else {
+      delete el.dataset.fullname;
+      el.removeAttribute('title');
+      el.innerHTML = '';
+      el.classList.add('hidden');
+    }
+  }
+
   function renderWanAnimateSlots() {
-    const bindImgSlot = (item, dzSel, imgSel, emptySel, clrSel) => {
+    const bindImgSlot = (item, dzSel, imgSel, emptySel, clrSel, fnameSel) => {
       const dz = $(dzSel);
       const img = $(imgSel);
       const empty = $(emptySel);
@@ -2776,16 +2793,18 @@
         img.classList.remove('hidden');
         empty.classList.add('hidden');
         clr?.classList.remove('hidden');
+        setSlotFilenameBar(fnameSel, item.filename || item.name || '');
       } else {
         dz.classList.remove('has-image');
         img.classList.add('hidden');
         empty.classList.remove('hidden');
         clr?.classList.add('hidden');
+        setSlotFilenameBar(fnameSel, '');
       }
     };
-    bindImgSlot(state.wan.animateImage, '#wan-animate-img-dz', '#wan-animate-img-preview', '#wan-animate-img-empty', '#btn-clear-animate-img');
-    bindImgSlot(state.wan.animateSideImage, '#wan-animate-side-dz', '#wan-animate-side-preview', '#wan-animate-side-empty', '#btn-clear-animate-side');
-    bindImgSlot(state.wan.animateBackImage, '#wan-animate-back-dz', '#wan-animate-back-preview', '#wan-animate-back-empty', '#btn-clear-animate-back');
+    bindImgSlot(state.wan.animateImage, '#wan-animate-img-dz', '#wan-animate-img-preview', '#wan-animate-img-empty', '#btn-clear-animate-img', '#wan-animate-img-fname');
+    bindImgSlot(state.wan.animateSideImage, '#wan-animate-side-dz', '#wan-animate-side-preview', '#wan-animate-side-empty', '#btn-clear-animate-side', '#wan-animate-side-fname');
+    bindImgSlot(state.wan.animateBackImage, '#wan-animate-back-dz', '#wan-animate-back-preview', '#wan-animate-back-empty', '#btn-clear-animate-back', '#wan-animate-back-fname');
 
     const vidItem = state.wan.animateVideo;
     const vidDz = $('#wan-animate-vid-dz');
@@ -2798,16 +2817,21 @@
         if (vidEl.dataset.src !== vidItem.url) {
           vidEl.dataset.src = vidItem.url;
           vidEl.src = vidItem.url;
+          vidEl.load();
         }
         vidEl.classList.remove('hidden');
         vidEmpty.classList.add('hidden');
         vidClr?.classList.remove('hidden');
+        setSlotFilenameBar('#wan-animate-vid-fname', vidItem.filename || vidItem.name || '');
       } else {
         vidDz.classList.remove('has-image');
         vidEl.pause();
+        delete vidEl.dataset.src;
+        vidEl.removeAttribute('src');
         vidEl.classList.add('hidden');
         vidEmpty.classList.remove('hidden');
         vidClr?.classList.add('hidden');
+        setSlotFilenameBar('#wan-animate-vid-fname', '');
       }
     }
   }
@@ -2827,17 +2851,19 @@
         img.classList.remove('hidden');
         empty.classList.add('hidden');
         clr?.classList.remove('hidden');
+        setSlotFilenameBar(`#wan-edit-fname-${idx}`, item.filename || item.name || '');
       } else {
         dz.classList.remove('has-image');
         img.classList.add('hidden');
         empty.classList.remove('hidden');
         clr?.classList.add('hidden');
+        setSlotFilenameBar(`#wan-edit-fname-${idx}`, '');
       }
     }
   }
 
   function renderWanFrames() {
-    const bindSlot = (frame, dzSel, imgSel, emptySel, clrSel) => {
+    const bindSlot = (frame, dzSel, imgSel, emptySel, clrSel, fnameSel) => {
       const dz = $(dzSel);
       const img = $(imgSel);
       const empty = $(emptySel);
@@ -2849,15 +2875,17 @@
         img.classList.remove('hidden');
         empty.classList.add('hidden');
         clr?.classList.remove('hidden');
+        setSlotFilenameBar(fnameSel, frame.filename || frame.name || '');
       } else {
         dz.classList.remove('has-image');
         img.classList.add('hidden');
         empty.classList.remove('hidden');
         clr?.classList.add('hidden');
+        setSlotFilenameBar(fnameSel, '');
       }
     };
-    bindSlot(state.wan.startFrame, '#wan-start-dz', '#wan-start-img', '#wan-start-empty', '#btn-clear-start-frame');
-    bindSlot(state.wan.endFrame, '#wan-end-dz', '#wan-end-img', '#wan-end-empty', '#btn-clear-end-frame');
+    bindSlot(state.wan.startFrame, '#wan-start-dz', '#wan-start-img', '#wan-start-empty', '#btn-clear-start-frame', '#wan-start-fname');
+    bindSlot(state.wan.endFrame, '#wan-end-dz', '#wan-end-img', '#wan-end-empty', '#btn-clear-end-frame', '#wan-end-fname');
   }
 
   function renderWanLoraSelect() {
@@ -3017,7 +3045,7 @@
       } else if (slot === 'animate_vid') {
         state.wan.animateVideo = frameObj;
         renderWanAnimateSlots();
-        showToast(`已载入舞蹈参考视频：${file.name}`, 'success');
+        showToast(`已载入参考视频：${file.name}`, 'success');
       } else if (typeof slot === 'number' && slot >= 0 && slot < 3) {
         state.wan.editImages[slot] = frameObj;
         renderWanEditSlots();
@@ -3125,7 +3153,7 @@
     const isOutfit = state.wan.animateTask === 'outfit_tryon';
     const defaultImgSlot = !state.wan.animateImage ? 'front' : (!state.wan.animateSideImage ? 'side' : 'back');
     openModal({
-      title: isOutfit ? '从资产库导入服装图 / 舞蹈视频' : '从资产库导入动作迁移素材',
+      title: isOutfit ? '从资产库导入服装图 / 参考视频' : '从资产库导入动作迁移素材',
       bodyHtml: `
         <div class="edit-picker-bar">
           <div class="segmented" id="anim-picker-cats">
@@ -3199,7 +3227,7 @@
         }
         if (kind === 'video') {
           state.wan.animateVideo = obj;
-          showToast(`已导入舞蹈参考视频：${name}`, 'success');
+          showToast(`已导入参考视频：${name}`, 'success');
         } else {
           const slotSel = isOutfit ? ($('#anim-picker-img-slot')?.value || 'front') : 'front';
           if (slotSel === 'side') {
@@ -3545,6 +3573,17 @@
     $('#btn-clear-start-frame')?.addEventListener('click', () => { state.wan.startFrame = null; renderWanFrames(); });
     $('#btn-clear-end-frame')?.addEventListener('click', () => { state.wan.endFrame = null; renderWanFrames(); });
 
+    // Seek animate video preview slightly past frame 0 to avoid black first-frame thumbnails
+    $('#wan-animate-vid-preview')?.addEventListener('loadedmetadata', (e) => {
+      const v = e.currentTarget;
+      try {
+        const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0.15;
+        v.currentTime = Math.min(0.15, dur);
+      } catch (_) {
+        // ignore seek error
+      }
+    });
+
     // MiniMax-H3 Animate dropzones + asset picker
     setupFrameDz('#wan-animate-img-dz', '#wan-animate-img-input', 'animate_img');
     setupFrameDz('#wan-animate-side-dz', '#wan-animate-side-input', 'animate_side');
@@ -3787,7 +3826,7 @@
           const isOutfit = state.wan.animateTask === 'outfit_tryon';
           if (!refImg || !drvVid) {
             showToast(
-              isOutfit ? '请先上传服装正面图与舞蹈参考视频' : '请先上传人物参考图与舞蹈参考视频',
+              isOutfit ? '请先上传服装正面图与参考视频' : '请先上传人物参考图与参考视频',
               'warning',
               '缺少参考素材',
             );
