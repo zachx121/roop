@@ -1659,6 +1659,10 @@ class StudioContext:
                     elapsed_str = f"{elapsed_raw:.1f}s"
                 else:
                     elapsed_str = str(elapsed_raw or "-")
+                dl_url = j.get("download_url") or j.get("output_url")
+                if dl_url and "download=1" not in str(dl_url):
+                    sep = "&" if "?" in str(dl_url) else "?"
+                    dl_url = f"{dl_url}{sep}download=1"
                 out.append({
                     "id": str(j.get("id") or ""),
                     "filename": str(j.get("filename") or j.get("id") or "Wan Task"),
@@ -1672,7 +1676,7 @@ class StudioContext:
                     "elapsed": elapsed_str,
                     "output_rel": None,
                     "output_url": j.get("output_url"),
-                    "download_url": j.get("download_url") or j.get("output_url"),
+                    "download_url": dl_url,
                     "outputs": j.get("outputs") or [],
                     "summary": str(j.get("summary") or ""),
                     "detail": j.get("detail") if isinstance(j.get("detail"), dict) else None,
@@ -1949,7 +1953,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(content_len))
-            self.send_header("Cache-Control", cache_control)
+            self.send_header("Cache-Control", "no-store" if download else cache_control)
             if status == HTTPStatus.PARTIAL_CONTENT:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
             if download:
@@ -1972,6 +1976,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+                    self.wfile.flush()
                     remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1989,7 +1994,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         base_path = parsed_dst.path.rstrip("/")
         target_path = base_path + self.path
 
-        fwd_headers = {}
+        fwd_headers = {"Connection": "close"}
         for h in ("Content-Type", "Content-Length", "Range", "X-Filename", "Accept", "If-None-Match", "If-Modified-Since"):
             val = self.headers.get(h)
             if val is not None:
@@ -2039,6 +2044,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+                self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
