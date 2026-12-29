@@ -950,7 +950,7 @@
       return;
     }
 
-    const pendingJobs = q.jobs.filter((j) => j.status === 'pending');
+    const localPendingJobs = q.jobs.filter((j) => j.status === 'pending' && j.source !== 'wan');
 
     list.innerHTML = q.jobs
       .map((j) => {
@@ -988,9 +988,33 @@
         }
 
         if (j.status === 'pending') {
-          const idx = pendingJobs.findIndex((p) => p.id === j.id);
+          const isWan = j.source === 'wan';
+          if (isWan) {
+            return `
+              <div class="q-item pending" data-job-id="${escHtml(j.id)}">
+                <div class="q-left">
+                  <div class="q-info">
+                    <div class="q-title-row">
+                      <span class="q-id" title="${escHtml(j.id)}">${escHtml(sid)}</span>
+                      <span class="q-name" title="${escHtml(j.filename)}">${escHtml(j.filename)}</span>
+                      ${infoBtn}
+                      <span class="badge badge-amber">排队中</span>
+                    </div>
+                    <div class="q-meta">
+                      ${metaPrefix}<span>·</span>
+                      <span>等待执行</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="q-actions">
+                  <button type="button" class="btn-ghost-danger btn-xs" data-q-action="cancel" data-job-id="${escHtml(j.id)}" title="取消">✕</button>
+                </div>
+              </div>
+            `;
+          }
+          const idx = localPendingJobs.findIndex((p) => p.id === j.id);
           const isFirst = idx === 0;
-          const isLast = idx === pendingJobs.length - 1;
+          const isLast = idx === localPendingJobs.length - 1;
           return `
             <div class="q-item pending" draggable="true" data-job-id="${escHtml(j.id)}">
               <div class="q-left">
@@ -4433,24 +4457,47 @@
     const useStageAsFrame = async (btnEl, slot) => {
       const mediaUrl = btnEl?.dataset.mediaUrl;
       const mediaName = btnEl?.dataset.mediaName || 'frame.png';
-      if (!mediaUrl) return;
+      if (!mediaUrl) {
+        showToast('当前舞台暂无可设为参考帧的图片', 'warning', '设置参考帧失败');
+        return;
+      }
+      let category = '';
+      let relPath = '';
       const m = mediaUrl.match(/^\/api\/wan\/media\/(outputs|inputs)\/(.+)$/);
       if (m) {
+        category = m[1];
+        relPath = decodeURIComponent(m[2].split('?')[0]);
+      } else if (mediaUrl.startsWith('/api/wan/comfy-view')) {
         try {
-          const res = await apiJson('/api/wan/use-asset', {
-            method: 'POST',
-            body: JSON.stringify({ category: m[1], rel_path: decodeURIComponent(m[2].split('?')[0]) }),
-          });
-          const obj = { filename: res.filename || mediaName, url: res.url || mediaUrl };
-          if (slot === 'start') state.wan.startFrame = obj;
-          else state.wan.endFrame = obj;
-          setWanMode('i2v');
-          renderWanFrames();
-          showToast(`已设为 Wan ${slot === 'start' ? '首帧' : '尾帧'}`, 'success');
-          return;
-        } catch (err) {
-          showToast(err.message, 'error', '设置参考帧失败');
+          const u = new URL(mediaUrl, window.location.origin);
+          const fname = (u.searchParams.get('filename') || '').trim();
+          const sub = (u.searchParams.get('subfolder') || '').trim().replace(/^\/+|\/+$/g, '');
+          const typ = (u.searchParams.get('type') || 'output').trim().toLowerCase();
+          if (fname) {
+            category = (typ === 'input' || typ === 'inputs') ? 'inputs' : 'outputs';
+            relPath = sub ? `${sub}/${fname}` : fname;
+          }
+        } catch (_) {
+          // fall through to explicit error toast
         }
+      }
+      if (!category || !relPath) {
+        showToast(`无法识别产物地址（${mediaUrl}），请先下载后手动上传`, 'error', '设置参考帧失败');
+        return;
+      }
+      try {
+        const res = await apiJson('/api/wan/use-asset', {
+          method: 'POST',
+          body: JSON.stringify({ category, rel_path: relPath }),
+        });
+        const obj = { filename: res.filename || mediaName, url: res.url || mediaUrl };
+        if (slot === 'start') state.wan.startFrame = obj;
+        else state.wan.endFrame = obj;
+        setWanMode('i2v');
+        renderWanFrames();
+        showToast(`已设为 Wan ${slot === 'start' ? '首帧' : '尾帧'}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error', '设置参考帧失败');
       }
     };
     $('#btn-wan-to-start')?.addEventListener('click', (e) => useStageAsFrame(e.currentTarget, 'start'));

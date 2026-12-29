@@ -1632,6 +1632,21 @@ class StudioContext:
                     job["finished_at"] = now
                     shutil.rmtree(job["stage_dir"], ignore_errors=True)
                     cnt += 1
+
+        if self.wan_url:
+            try:
+                req = urllib.request.Request(
+                    f"{self.wan_url}/api/wan/jobs/cancel-pending",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+                if isinstance(data.get("cancelled"), (int, float)):
+                    cnt += int(data["cancelled"])
+            except Exception:
+                pass
         return cnt
 
     def clear_finished(self) -> int:
@@ -1656,24 +1671,84 @@ class StudioContext:
                 pass
         return cleared
 
+    def _resolve_wan_output_path(self, media_url: str) -> Optional[str]:
+        if not media_url or not isinstance(media_url, str):
+            return None
+        parsed = urllib.parse.urlsplit(media_url)
+        path = parsed.path or ""
+        wan_root = os.path.join(self.outputs_dir, "wan")
+        fp = None
+        if path.startswith("/api/wan/media/outputs/"):
+            rel = urllib.parse.unquote(path[len("/api/wan/media/outputs/"):]).lstrip("/")
+            if rel:
+                fp = os.path.join(wan_root, rel)
+        elif path == "/api/wan/comfy-view":
+            qs = urllib.parse.parse_qs(parsed.query)
+            fname = (qs.get("filename") or [""])[0].strip()
+            subfolder = (qs.get("subfolder") or [""])[0].strip().strip("/")
+            ftype = (qs.get("type") or ["output"])[0].strip().lower()
+            if fname and ftype in ("output", "outputs", ""):
+                fp = os.path.join(wan_root, subfolder, fname) if subfolder else os.path.join(wan_root, fname)
+        if fp and is_within_dir(fp, self.outputs_dir) and os.path.isfile(fp):
+            return fp
+        return None
+
     def pack_completed_zip(self) -> Dict:
         now = time.time()
+        files: List[str] = []
+        seen_real: set = set()
+
+        def _add_file(fp: Optional[str]) -> None:
+            if not fp or not os.path.isfile(fp):
+                return
+            rp = os.path.realpath(fp)
+            if rp in seen_real:
+                return
+            seen_real.add(rp)
+            files.append(fp)
+
         with self._q_lock:
-            files = [
-                j["output_fp"]
-                for j in self._jobs
-                if j["status"] == "done"
-                and os.path.isfile(j["output_fp"])
-                and (j["finished_at"] is None or now - j["finished_at"] <= self.RETENTION_SECONDS)
-            ]
+            for j in self._jobs:
+                if (
+                    j["status"] == "done"
+                    and (j["finished_at"] is None or now - j["finished_at"] <= self.RETENTION_SECONDS)
+                ):
+                    _add_file(j["output_fp"])
+
+        # Include completed Wan / Qwen / MiniMax-H3 outputs within 24h retention
+        for wj in self.fetch_wan_jobs():
+            if wj.get("status") != "done":
+                continue
+            ts_ref = wj.get("finished_at") or wj.get("created_at")
+            if isinstance(ts_ref, (int, float)) and now - float(ts_ref) > self.RETENTION_SECONDS:
+                continue
+            candidate_urls: List[str] = []
+            for item in (wj.get("outputs") or []):
+                if isinstance(item, dict) and item.get("url"):
+                    candidate_urls.append(str(item["url"]))
+            if wj.get("output_url"):
+                candidate_urls.append(str(wj["output_url"]))
+            for u in candidate_urls:
+                _add_file(self._resolve_wan_output_path(u))
+
         if not files:
             raise ValueError("近 24 小时内暂无可打包的已完成产物")
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         zip_name = f"roop_batch_{ts}.zip"
         zip_path = os.path.join(self.outputs_dir, zip_name)
+        used_arcnames: set = set()
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
             for fp in files:
-                zf.write(fp, arcname=os.path.basename(fp))
+                base = os.path.basename(fp)
+                arcname = base
+                if arcname in used_arcnames:
+                    stem, ext = os.path.splitext(base)
+                    n = 2
+                    while f"{stem}_{n}{ext}" in used_arcnames:
+                        n += 1
+                    arcname = f"{stem}_{n}{ext}"
+                used_arcnames.add(arcname)
+                zf.write(fp, arcname=arcname)
         self.asset_db.register_file(zip_path, "outputs", self.outputs_dir)
         return {
             "ok": True,
